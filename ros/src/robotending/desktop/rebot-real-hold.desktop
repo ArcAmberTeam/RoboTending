@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=真机保持姿态
+Comment=暂停真机的运动指令并保持当前姿态
+Exec=/home/jetson/rebotarm_ros2_mvp/desktop-control.sh real-hold
+Icon=media-playback-pause
+Terminal=false
+StartupNotify=false

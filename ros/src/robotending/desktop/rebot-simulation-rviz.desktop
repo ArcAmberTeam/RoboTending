@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=RViz 仿真手动
+Comment=在 RViz 中拖动和执行机械臂仿真
+Exec=/home/jetson/rebotarm_ros2_mvp/desktop-control.sh sim-rviz
+Icon=applications-engineering
+Terminal=false
+StartupNotify=false

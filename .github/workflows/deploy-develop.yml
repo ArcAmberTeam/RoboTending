@@ -1,0 +1,72 @@
+name: Verify and deploy develop
+
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop]
+
+permissions: {}
+
+jobs:
+  verify:
+    name: ROS Jazzy regression
+    runs-on: ubuntu-24.04
+    container: ros:jazzy-ros-base
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install build and test dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -eo pipefail
+          apt-get update -qq
+          apt-get install -y --no-install-recommends python3-rosdep python3-colcon-common-extensions python3-pip
+          rosdep update --rosdistro jazzy
+          rosdep install --rosdistro jazzy --from-paths ros/src --ignore-src -y
+          python3 -m pip install --disable-pip-version-check --target "$RUNNER_TEMP/robot-sdk" --only-binary=:all: --no-deps motorbridge==0.5.6 motorbridge-smart-servo==0.0.4
+      - name: Build the workspace and run the regression suites
+        run: |
+          set -eo pipefail
+          source /opt/ros/jazzy/setup.bash
+          python3 tools/check_architecture.py
+          cd ros
+          colcon build --base-paths src --executor sequential --event-handlers console_direct+
+          source install/setup.bash
+          export PYTHONPATH="$RUNNER_TEMP/robot-sdk${PYTHONPATH:+:$PYTHONPATH}"
+          cd ..
+          python3 -m unittest discover -s rebotarm_ros2_mvp/tests -v
+          python3 -m unittest discover -s ros/src/rebotarmcontroller/test -v
+          python3 -m unittest discover -s deploy/develop/test -v
+
+  publish:
+    name: Publish desktop deployment
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - name: Publish the verified commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/develop" --jq '.object.sha')
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "A newer develop commit is awaiting deployment."
+            exit 0
+          fi
+          jq -n --arg sha "$GITHUB_SHA" '{
+            ref: $sha, task: "deploy-desktop", environment: "development",
+            description: "Verified develop checkout for the station desktop",
+            auto_merge: false, required_contexts: [], production_environment: false
+          }' | gh api --method POST "repos/$GITHUB_REPOSITORY/deployments" --input - --jq '.id'

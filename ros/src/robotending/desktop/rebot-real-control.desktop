@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ReBot 真机控制
+Comment=查看 AprilTag 与关节反馈，控制真机模式
+Exec=/home/jetson/rebotarm_ros2_mvp/run-real-ui.sh
+Path=/home/jetson/rebotarm_ros2_mvp
+Icon=applications-engineering
+Terminal=false
+Categories=Science;Robotics;
