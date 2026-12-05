@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AprilTag 仿真跟踪
+Comment=用夹爪相机中的 AprilTag 驱动仿真机械臂
+Exec=/home/jetson/rebotarm_ros2_mvp/desktop-control.sh sim-tag
+Icon=camera-web
+Terminal=false
+StartupNotify=false

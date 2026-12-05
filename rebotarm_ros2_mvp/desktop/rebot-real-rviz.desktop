@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=真机 RViz 与状态
+Comment=查看实体 B601-DM 的关节反馈和规划场景
+Exec=/home/jetson/rebotarm_ros2_mvp/desktop-control.sh real-view
+Icon=utilities-system-monitor
+Terminal=false
+StartupNotify=false
