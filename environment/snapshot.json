@@ -1,0 +1,59 @@
+{
+  "schema": "arcanyx-jetson-project-snapshot-v1",
+  "captured_at": "2026-11-15T16:57:49+08:00",
+  "project_path": "/home/jetson/rebot-arm-control",
+  "scope": "Application source, official model assets, tests, version backups, selected driver sources and runtime calibration; not a Jetson system image or full conda binary environment",
+  "system": {
+    "architecture": "aarch64",
+    "kernel": "6.8.12-1021-tegra",
+    "nv_tegra_release": "R39 (release), REVISION: 2.1",
+    "desktop_python": "3.12.3",
+    "tk": "8.6",
+    "environment_python": "3.12.15",
+    "pip": "26.2.2",
+    "environment_path": "/home/jetson/miniforge3/envs/rebot_arm",
+    "environment_size_observed": "5.3G"
+  },
+  "dependencies": {
+    "lerobot": "0.6.2",
+    "lerobot_repository": "https://github.com/Seeed-Projects/lerobot.git",
+    "lerobot_commit": "4aaff99be4a1d81568c08c8f0296b41b40c99ec4",
+    "lerobot_worktree_clean_at_capture": true,
+    "lerobot_robot_seeed_b601": "1.0.5",
+    "lerobot_teleoperator_rebot_arm_102": "1.0.1",
+    "motorbridge": "0.5.6",
+    "motorbridge_smart_servo": "0.0.4",
+    "python_can": "4.6.1",
+    "numpy": "2.2.6",
+    "opencv_python_headless": "4.13.0.92",
+    "pillow_conda": "12.3.0",
+    "pillow_system": "10.2.0",
+    "torch": "2.11.0+cu130",
+    "torchvision": "0.26.0+cu130",
+    "pyopengl_system": "3.1.7",
+    "pyserial_system": "3.5"
+  },
+  "devices": {
+    "leader": "/dev/ttyUSB0",
+    "follower": "/dev/ttyACM0",
+    "camera_candidates_observed": ["/dev/video0", "/dev/video1"],
+    "serial_group": "dialout",
+    "camera_group": "video",
+    "follower_can_adapter": "damiao",
+    "follower_gravity_compensation": false
+  },
+  "validation": {
+    "formal_directory_unit_tests": "112 passed at 2026-11-15 15:17",
+    "candidate_gui_smoke_test": "GUI_SMOKE_OK",
+    "real_continuous_whole_arm_tracking": "not yet verified",
+    "camera_handeye_calibration": "not configured at capture",
+    "official_model_sha256_manifest": "all entries passed",
+    "pip_check_observation": "nvidia-cusparselt-cu13 0.8.0 is not supported on this platform"
+  },
+  "main_file_sha256": {
+    "app.py": "6fe6c718fa5a8b1c8742dd71e7e97faaa1081fbb0cfee64d6423f277fe3b85d8",
+    "controller.py": "de33b898bc2e40c0bc891f3b90d826af0ca26d78087310507116808ab24342e0",
+    "telemetry_server.py": "f6ff4ae5d00b8c61c0c0a8c87f97bb3d005d9a51e18f393bc76330a62aceb74b",
+    "vision_camera.py": "68a1cdd9f18deaf76377a19cb9d3fc2fc0b93953dad1975ca0738bd3669930cc"
+  }
+}

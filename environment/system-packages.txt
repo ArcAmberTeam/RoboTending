@@ -1,0 +1,9 @@
+fonts-noto-cjk	1:20230817+repack1-3
+libgl1	1.7.0-1build1
+libglu1-mesa	9.0.2-1.1build1
+python3	3.12.3-0ubuntu2.1
+python3-pil	10.2.0-1ubuntu1.2
+python3-pil.imagetk	10.2.0-1ubuntu1.2
+python3-tk	3.12.3-0ubuntu1
+python3-opengl	3.1.7+dfsg-1
+python3-serial	3.5-2

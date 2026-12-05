@@ -1,0 +1,4 @@
+Official Seeed-Projects B601-DM mechanical description
+Repository: https://github.com/Seeed-Projects/reBotArm_control_py
+Source directory: urdf/DM (main branch)
+Downloaded files are unmodified; SHA256SUMS records their hashes.

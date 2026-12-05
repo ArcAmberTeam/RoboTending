@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=玄珀智能Arcanyx 机械臂控制台
+Comment=图形化控制 reBot 102 Leader 与 B601-DM Follower
+Exec=/home/jetson/rebot-arm-control/run.sh
+Path=/home/jetson/rebot-arm-control
+Icon=applications-engineering
+Terminal=false
+Categories=Development;Engineering;
+StartupNotify=true
