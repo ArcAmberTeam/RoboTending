@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>robotending_core</name>
+  <version>0.1.0</version>
+  <description>B601-DM kinematics, visual feedback and approach algorithms.</description>
+  <maintainer email="support@example.com">reBotArm Maintainers</maintainer>
+  <license>Unspecified</license>
+  <buildtool_depend>python3-setuptools</buildtool_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

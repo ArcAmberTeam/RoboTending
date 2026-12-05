@@ -1,0 +1,9 @@
+[Unit]
+Description=Update the RoboTending desktop checkout from its verified deployment
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/lib/robotending-deploy/update.py
+TimeoutStartSec=5min
+UMask=0022
+NoNewPrivileges=true

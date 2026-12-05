@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Arm 102 遥控仿真
+Comment=用 Arm 102 示教臂控制 RViz 仿真
+Exec=/home/jetson/rebotarm_ros2_mvp/desktop-control.sh sim-arm102
+Icon=input-gaming
+Terminal=false
+StartupNotify=false
