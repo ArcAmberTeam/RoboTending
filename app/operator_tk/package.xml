@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>robotending_operator</name>
+  <version>0.1.0</version>
+  <description>Tk operator console for the B601-DM station.</description>
+  <maintainer email="support@example.com">reBotArm Maintainers</maintainer>
+  <license>Unspecified</license>
+  <buildtool_depend>ament_python</buildtool_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>moveit_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-pil</exec_depend>
+  <exec_depend>python3-pil-imagetk</exec_depend>
+  <exec_depend>python3-tk</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>rcl_interfaces</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>rebotarm_apriltag_msgs</exec_depend>
+  <exec_depend>rebotarm_msgs</exec_depend>
+  <exec_depend>robotending</exec_depend>
+  <exec_depend>robotending_core</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

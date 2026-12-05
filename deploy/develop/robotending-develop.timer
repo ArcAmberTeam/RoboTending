@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a verified RoboTending develop deployment
+
+[Timer]
+OnStartupSec=10s
+OnUnitInactiveSec=2min
+Unit=robotending-develop.service
+
+[Install]
+WantedBy=timers.target

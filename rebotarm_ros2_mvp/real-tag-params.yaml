@@ -1,10 +1,1 @@
-/**:
-  ros__parameters:
-    # Signed TCP axes for image right, image down, and optical forward.
-    camera_axes_tcp: [-2, -3, 1]
-    camera_offset_tcp_m: [-0.0443, -0.0060, 0.0440]
-    camera_mount_rpy_rad: [0.065538, -0.091346, 0.004085]
-    max_joint_speed_deg_s: 5.0
-    tag_size_mm: 40.0
-    # Effective focal length for the 640×480 gripper camera, measured with the 40 mm Tag at 500 mm.
-    focal_length_px: 462.0
+../ros/src/robotending/robotending/approach/real-tag-params.yaml

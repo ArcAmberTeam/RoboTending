@@ -1,9 +1,1 @@
-default_velocity_scaling_factor: 0.2
-default_acceleration_scaling_factor: 0.2
-joint_limits:
-  joint1: {has_velocity_limits: true, max_velocity: 0.14, has_acceleration_limits: true, max_acceleration: 0.30}
-  joint2: {has_velocity_limits: true, max_velocity: 0.14, has_acceleration_limits: true, max_acceleration: 0.30}
-  joint3: {has_velocity_limits: true, max_velocity: 0.14, has_acceleration_limits: true, max_acceleration: 0.30}
-  joint4: {has_velocity_limits: true, max_velocity: 0.14, has_acceleration_limits: true, max_acceleration: 0.30}
-  joint5: {has_velocity_limits: true, max_velocity: 0.14, has_acceleration_limits: true, max_acceleration: 0.30}
-  joint6: {has_velocity_limits: true, max_velocity: 0.14, has_acceleration_limits: true, max_acceleration: 0.30}
+../ros/src/rebotarm_moveit_config/config/real-joint-limits.yaml
