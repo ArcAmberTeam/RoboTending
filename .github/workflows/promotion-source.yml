@@ -1,0 +1,25 @@
+name: Promotion to main
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions: {}
+
+jobs:
+  verify-source:
+    name: Verify promotion source
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the source branch and repository
+        shell: bash
+        env:
+          SOURCE_BRANCH: ${{ github.head_ref }}
+          SOURCE_REPOSITORY_ID: ${{ github.event.pull_request.head.repo.id }}
+          TARGET_REPOSITORY_ID: ${{ github.event.repository.id }}
+        run: |
+          if [[ "$SOURCE_BRANCH" != '开发环境' || -z "$TARGET_REPOSITORY_ID" || "$SOURCE_REPOSITORY_ID" != "$TARGET_REPOSITORY_ID" ]]; then
+            echo '::error::Open the pull request to main from the 开发环境 branch in this repository.'
+            exit 1
+          fi
