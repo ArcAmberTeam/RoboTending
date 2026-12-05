@@ -5,7 +5,7 @@
   <description>B601-DM kinematics, visual feedback and approach algorithms.</description>
   <maintainer email="support@example.com">reBotArm Maintainers</maintainer>
   <license>Unspecified</license>
-  <buildtool_depend>ament_python</buildtool_depend>
+  <buildtool_depend>python3-setuptools</buildtool_depend>
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-opencv</exec_depend>
   <export>

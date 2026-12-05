@@ -5,7 +5,7 @@
   <description>Tk operator console for the B601-DM station.</description>
   <maintainer email="support@example.com">reBotArm Maintainers</maintainer>
   <license>Unspecified</license>
-  <buildtool_depend>ament_python</buildtool_depend>
+  <buildtool_depend>python3-setuptools</buildtool_depend>
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>moveit_msgs</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
