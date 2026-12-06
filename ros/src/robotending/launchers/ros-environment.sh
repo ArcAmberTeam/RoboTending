@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Source in Bash before running a station command. Prefer the caller's active overlay.
 _launcher_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-if ! command -v ros2 >/dev/null; then
+if ! command -v ros2 >/dev/null || [[ -z ${AMENT_PREFIX_PATH:-} ]]; then
     source /opt/ros/jazzy/setup.bash || return 1
 fi
 if [[ -f "$_launcher_dir/src/robotending/package.xml" ]]; then
@@ -16,7 +16,7 @@ for _overlay in "$_launcher_dir/install" "$_launcher_dir/../ros/install" "$_laun
         break
     fi
 done
-if ! ros2 pkg prefix robotending >/dev/null 2>&1; then
+if ! ros2 pkg prefix robotending >/dev/null; then
     echo 'Build the workspace with colcon and source install/setup.bash first.' >&2
     return 1
 fi

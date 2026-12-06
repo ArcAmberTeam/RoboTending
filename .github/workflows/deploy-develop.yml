@@ -49,7 +49,7 @@ jobs:
           apt-get -y --no-remove --no-install-recommends install "$RUNNER_TEMP/packages/robotending-runtime_amd64.deb"
           cp "$RUNNER_TEMP/packages/robotending-runtime_amd64.deb" "$GITHUB_WORKSPACE/"
           cd /tmp
-          bash -c 'unset AMENT_PREFIX_PATH COLCON_PREFIX_PATH PYTHONPATH; source /opt/robotending/share/robotending/launchers/ros-environment.sh && ros2 pkg prefix robotending && /opt/robotending/share/robotending/launchers/run-ik-sim.sh --show-args'
+          env -i HOME="$HOME" PATH=/usr/bin:/bin bash -ec 'source /opt/robotending/share/robotending/launchers/ros-environment.sh && ros2 pkg prefix robotending && /opt/robotending/share/robotending/launchers/run-ik-sim.sh --show-args'
       - name: Transfer tested Debian package to the publishing job
         if: github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
