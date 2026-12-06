@@ -40,7 +40,8 @@ jobs:
           source /opt/robotending/setup.bash
           site=$(python3 -c 'import pathlib, robotending; print(pathlib.Path(robotending.__file__).resolve().parents[1])')
           [[ "$site" == /opt/robotending/* ]]
-          python3 -m pip install --disable-pip-version-check --target "$site" --only-binary=:all: --no-deps motorbridge==0.5.6 motorbridge-smart-servo==0.0.4
+          python3 -m pip install --disable-pip-version-check --target "$site" --only-binary=:all: --no-deps motorbridge==0.5.6 motorbridge-smart-servo==0.0.4 opencv-contrib-python-headless==4.11.0.86
+          python3 -c 'from robotending_core.vision.vision_camera import create_detector; create_detector("36h11")'
           python3 -m unittest discover -s rebotarm_ros2_mvp/tests -v
           python3 -m unittest discover -s ros/src/rebotarmcontroller/test -v
           python3 -m unittest discover -s deploy/develop/test -v
