@@ -8,7 +8,7 @@ if [[ -f "$_launcher_dir/src/robotending/package.xml" ]]; then
     export ROBOTENDING_LEGACY_WORKSPACE="${ROBOTENDING_LEGACY_WORKSPACE:-$_launcher_dir}"
 fi
 # Prefer the selected checkout to another workspace already present in the shell.
-for _overlay in "$_launcher_dir/install" "$_launcher_dir/../ros/install" "$_launcher_dir/../../../install"; do
+for _overlay in "$_launcher_dir/install" "$_launcher_dir/../ros/install" "$_launcher_dir/../../../install" "$_launcher_dir/../../.."; do
     if [[ -f "$_overlay/local_setup.bash" ]] &&
        [[ -e "$_overlay/share/ament_index/resource_index/packages/robotending" ||
           -e "$_overlay/robotending/share/ament_index/resource_index/packages/robotending" ]]; then

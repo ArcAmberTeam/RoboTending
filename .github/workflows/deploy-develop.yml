@@ -28,45 +28,69 @@ jobs:
         run: |
           set -eo pipefail
           apt-get update -qq
-          apt-get install -y --no-install-recommends python3-rosdep python3-colcon-common-extensions python3-pip
+          apt-get install -y --no-install-recommends python3-rosdep python3-colcon-common-extensions python3-pip openssl
           rosdep update --rosdistro jazzy
           rosdep install --rosdistro jazzy --from-paths ros/src --ignore-src -y
-          python3 -m pip install --disable-pip-version-check --target "$RUNNER_TEMP/robot-sdk" --only-binary=:all: --no-deps motorbridge==0.5.6 motorbridge-smart-servo==0.0.4
-      - name: Build the workspace and run the regression suites
+      - name: Build, test and package the installed runtime
         run: |
           set -eo pipefail
           source /opt/ros/jazzy/setup.bash
           python3 tools/check_architecture.py
-          cd ros
-          colcon build --base-paths src --executor sequential --event-handlers console_direct+
-          source install/setup.bash
-          export PYTHONPATH="$RUNNER_TEMP/robot-sdk${PYTHONPATH:+:$PYTHONPATH}"
-          cd ..
+          (cd ros && colcon build --base-paths src --merge-install --install-base /opt/robotending --executor sequential)
+          source /opt/robotending/setup.bash
+          site=$(python3 -c 'import pathlib, robotending; print(pathlib.Path(robotending.__file__).resolve().parents[1])')
+          [[ "$site" == /opt/robotending/* ]]
+          python3 -m pip install --disable-pip-version-check --target "$site" --only-binary=:all: --no-deps motorbridge==0.5.6 motorbridge-smart-servo==0.0.4
           python3 -m unittest discover -s rebotarm_ros2_mvp/tests -v
           python3 -m unittest discover -s ros/src/rebotarmcontroller/test -v
           python3 -m unittest discover -s deploy/develop/test -v
+          bash deploy/develop/build-deb.sh
+          apt-get -y --no-remove --no-install-recommends install "$RUNNER_TEMP/packages/robotending-runtime_amd64.deb"
+          cp "$RUNNER_TEMP/packages/robotending-runtime_amd64.deb" "$GITHUB_WORKSPACE/"
+          cd /tmp
+          bash -c 'unset AMENT_PREFIX_PATH COLCON_PREFIX_PATH PYTHONPATH; source /opt/robotending/share/robotending/launchers/ros-environment.sh && ros2 pkg prefix robotending && /opt/robotending/share/robotending/launchers/run-ik-sim.sh --show-args'
+      - name: Transfer tested Debian package to the publishing job
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: station-deb
+          path: robotending-runtime_amd64.deb
+          if-no-files-found: error
+          retention-days: 3
 
   publish:
-    name: Publish desktop deployment
+    name: Sign and publish the verified ROS package
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     needs: verify
     runs-on: ubuntu-24.04
+    environment: develop-packages
     permissions:
-      contents: read
-      deployments: write
+      contents: write
     steps:
-      - name: Publish the verified commit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: station-deb
+      - name: Sign the Debian package
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.ROS_DEB_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          deb=robotending-runtime_amd64.deb
+          test "$(dpkg-deb -f "$deb" X-Robotending-Commit)" = "$GITHUB_SHA"
+          openssl dgst -sha256 -sign <(printf '%s\n' "$SIGNING_KEY") -out "$deb.sig" "$deb"
+      - name: Publish both assets together
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/develop" --jq '.object.sha')
-          if [[ "$current" != "$GITHUB_SHA" ]]; then
-            echo "A newer develop commit is awaiting deployment."
-            exit 0
+          tag="develop-$GITHUB_SHA"
+          repo="$GITHUB_REPOSITORY"
+          if visibility=$(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft); then
+            [[ "$visibility" == true ]] || exit 0
+          else
+            gh release create "$tag" -R "$repo" --target "$GITHUB_SHA" --draft --prerelease --latest=false \
+              --title "ROS develop ${GITHUB_SHA:0:12}" --notes "Verified Ubuntu 24.04 amd64 runtime for $GITHUB_SHA."
           fi
-          jq -n --arg sha "$GITHUB_SHA" '{
-            ref: $sha, task: "deploy-desktop", environment: "development",
-            description: "Verified develop checkout for the station desktop",
-            auto_merge: false, required_contexts: [], production_environment: false
-          }' | gh api --method POST "repos/$GITHUB_REPOSITORY/deployments" --input - --jq '.id'
+          gh release upload "$tag" -R "$repo" robotending-runtime_amd64.deb{,.sig} --clobber
+          gh release edit "$tag" -R "$repo" --draft=false --prerelease --latest=false
