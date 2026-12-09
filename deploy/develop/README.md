@@ -1,7 +1,22 @@
-# 部署开发分支到工作站桌面
+# 自动部署 develop 的 ROS 运行时
 
-`develop` 的 PR 进入 GitHub 托管的 ROS Jazzy 回归测试。合并后工作流测试实际合并提交，在 GitHub Deployments 的 `development` 环境发布通过测试的 SHA。工作站通过出站 HTTPS 每两分钟检查一次，将该版本同步到当前用户桌面的 `RoboTending/`。源代码更新和控制台启动是两个独立操作。
+合入 `develop` 后，GitHub Actions 在 Ubuntu 24.04 amd64 的 Jazzy 环境构建八个工作区包，运行回归测试，安装生成的 `robotending-runtime` 包，并检查仿真 launch 的参数。通过后，发布任务为该提交创建带签名的 GitHub prerelease。桌面仓库、GitHub 登录和入站 SSH 都不是工作站更新的依赖。
 
-在使用 systemd 的 Linux 工作站上，以目标桌面用户运行 `bash deploy/develop/install.sh`。需要 Git、Python 3 和可访问 GitHub 的网络。需要开机后在用户登录前也部署时，由设备管理员启用该用户的 systemd lingering。
+## 工作站
 
-用 `systemctl --user status robotending-develop.timer` 查看定时器，用 `journalctl --user -u robotending-develop.service -n 15` 查看实际部署 SHA。已有桌面仓库应跟踪本项目的 `develop`；本机改动、目标文件冲突、分支分叉会停止本次更新，并在下一次定时运行时重试。
+为 Ubuntu 24.04 amd64 配置带签名的 ROS 2 Jazzy APT 源。所需主机工具为 Python 3、OpenSSL、APT、dpkg 和 systemd。管理员从已核实的版本运行 `sudo bash deploy/develop/install.sh`，将更新器和签名公钥安装到系统目录。定时器开机后启动，此后每三分钟检查一次。更新器核对软件包签名、平台、提交号和递增版本，通过 APT 安装依赖和运行时。安装与升级均不启动机械臂。
+
+```bash
+systemctl status robotending-develop.timer
+journalctl -u robotending-develop.service -n 30
+dpkg-query -W -f='${Version} ${X-Robotending-Commit}\n' robotending-runtime
+source /opt/robotending/setup.bash
+ros2 pkg prefix robotending
+/opt/robotending/share/robotending/launchers/run-ik-sim.sh --show-args
+```
+
+切换旧工作站时，待系统包安装并验证后，由原桌面用户运行 `systemctl --user disable --now robotending-develop.timer`。原工作区里的设备标定与本地文件由站点保管，部署器只更新软件包管理的文件。安装版的 ROS 启动文件、模型和 Python 模块位于 `/opt/robotending`。本机数据沿用 `ROBOTENDING_STATE_DIR`、`ROBOTENDING_CALIBRATION_DIR` 或用户状态目录的约定。
+
+## 发布签名
+
+签名私钥保存在 GitHub 环境 `develop-packages` 的 `ROS_DEB_SIGNING_KEY` 中，该环境只允许 `develop` 分支部署。对应的 RSA 公钥是 `signing-key.pem`。更换密钥时应通过管理渠道同步工作站信任的公钥。PR 构建仅测试，合并后的工作流负责签名。目标机仅接受当前 `develop` 提交的包。测试或验签失败时，已有安装继续使用。

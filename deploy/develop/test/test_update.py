@@ -1,63 +1,49 @@
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from update import git, synchronize
+import update
 
 
-class DesktopDeploymentTest(unittest.TestCase):
-    def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
-        self.origin = root / "upstream"
-        self.origin.mkdir()
-        git(self.origin, "init", "--quiet", "-b", "develop")
-        git(self.origin, "config", "user.name", "Deployment test")
-        git(self.origin, "config", "user.email", "test@example.invalid")
-        self.target = root / "Desktop/RoboTending"
-        self.initial = self.commit("first")
+class StationPackageTest(unittest.TestCase):
+    sha = "a" * 40
 
-    def commit(self, text):
-        (self.origin / "README.md").write_text(text)
-        git(self.origin, "add", ".")
-        git(self.origin, "commit", "--quiet", "-m", text)
-        return git(self.origin, "rev-parse", "HEAD")
+    def test_already_installed_revision_needs_no_release(self):
+        with patch.object(update, "branch_head", return_value=self.sha), \
+             patch.object(update, "installed", return_value=("1", self.sha)), \
+             patch.object(update, "assets_for") as assets:
+            update.main()
+            assets.assert_not_called()
 
-    def deploy(self, sha):
-        return synchronize(self.target, sha, str(self.origin))
+    def test_superseded_revision_does_not_install(self):
+        with patch.object(update, "branch_head", side_effect=[self.sha, "b" * 40]), \
+             patch.object(update, "installed", return_value=None), \
+             patch.object(update, "assets_for", return_value=[{}, {}]), \
+             patch.object(update, "download"), patch.object(update, "verify", return_value="1"), \
+             patch.object(subprocess, "run") as command:
+            update.main()
+            command.assert_not_called()
 
-    def test_waits_for_verified_head_and_preserves_local_files(self):
-        self.assertTrue(self.deploy(self.initial))
-        (self.target / "calibration.json").write_text("local state")
-        intermediate = self.commit("second")
-        latest = self.commit("third")
-        self.assertFalse(self.deploy(intermediate))
-        self.assertEqual(git(self.target, "rev-parse", "HEAD"), self.initial)
-        self.assertTrue(self.deploy(latest))
-        self.assertTrue(self.deploy(latest))
-        self.assertEqual((self.target / "calibration.json").read_text(), "local state")
+    def test_invalid_signature_rejected_before_reading_package_metadata(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            deb, signature = root / "package.deb", root / "package.sig"
+            deb.write_bytes(b"untrusted content")
+            signature.write_bytes(b"invalid signature")
+            with self.assertRaises(subprocess.CalledProcessError) as failure:
+                update.verify(deb, signature, self.sha)
+            self.assertEqual(failure.exception.cmd[0], "openssl")
 
-    def test_existing_files_and_local_edits(self):
-        self.target.mkdir(parents=True)
-        (self.target / "notes").touch()
-        with self.assertRaises(ValueError):
-            self.deploy(self.initial)
-        (self.target / "notes").unlink()
-        self.assertTrue(self.deploy(self.initial))
-        (self.target / "README.md").write_text("station edit")
-        with self.assertRaises(ValueError):
-            self.deploy(self.commit("second"))
-        self.assertEqual((self.target / "README.md").read_text(), "station edit")
+    def test_signed_release_for_another_commit_rejected(self):
+        with patch.object(subprocess, "run"), \
+             patch.object(subprocess, "check_output", side_effect=[update.PACKAGE, "amd64", "b" * 40]):
+            with self.assertRaisesRegex(ValueError, "commit"):
+                update.verify("package.deb", "package.sig", self.sha)
 
-    def test_locally_ignored_file_is_preserved_on_collision(self):
-        self.assertTrue(self.deploy(self.initial))
-        (self.target / ".git/info/exclude").write_text("station.ini\n")
-        (self.target / "station.ini").write_text("station")
-        (self.origin / "station.ini").write_text("versioned")
-        with self.assertRaises(subprocess.CalledProcessError):
-            self.deploy(self.commit("new config"))
-        self.assertEqual((self.target / "station.ini").read_text(), "station")
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,9 +1,10 @@
 [Unit]
-Description=Check for a verified RoboTending develop deployment
+Description=Check for the signed RoboTending develop package
 
 [Timer]
-OnStartupSec=10s
-OnUnitInactiveSec=2min
+OnBootSec=30s
+OnUnitInactiveSec=3min
+AccuracySec=10s
 Unit=robotending-develop.service
 
 [Install]
