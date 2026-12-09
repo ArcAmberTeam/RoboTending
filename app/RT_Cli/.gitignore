@@ -1,0 +1,9 @@
+/target/
+/dist/
+/debian/.debhelper/
+/debian/cargo-target/
+/debian/debhelper-build-stamp
+/debian/rt-cli/
+/debian/*.debhelper.log
+/debian/*.substvars
+/debian/files

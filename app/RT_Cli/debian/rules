@@ -1,0 +1,14 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	cargo build --offline --locked --release --target-dir debian/cargo-target
+
+override_dh_auto_test:
+	cargo test --offline --locked --target-dir debian/cargo-target
+
+override_dh_auto_install:
+	install -Dm755 debian/cargo-target/release/RT_Cli debian/rt-cli/usr/lib/rt-cli/RT_Cli
+	install -Dm755 debian/rt debian/rt-cli/usr/bin/rt

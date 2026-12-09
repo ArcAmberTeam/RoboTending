@@ -1,0 +1,26 @@
+#!/bin/bash
+set -eu
+
+cli=/usr/lib/rt-cli/RT_Cli
+if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then
+    exec "$cli" "$@"
+fi
+
+source /etc/default/rt-cli
+if ! station_uid=$(id -u -- "$RT_STATION_USER") || [[ $station_uid == 0 ]]; then
+    echo 'Set RT_STATION_USER in /etc/default/rt-cli to the non-root ROS operator account.' >&2
+    exit 1
+fi
+if (( EUID == 0 )); then
+    cd /
+    exec /usr/bin/setpriv --reuid="$station_uid" --regid="$(id -g -- "$RT_STATION_USER")" \
+        --init-groups --reset-env /usr/bin/env \
+        "ROBOTENDING_LEGACY_WORKSPACE=$ROBOTENDING_LEGACY_WORKSPACE" \
+        "ROBOTENDING_DEVICE_PYTHONPATH=$ROBOTENDING_DEVICE_PYTHONPATH" "$cli" "$@"
+fi
+if (( EUID != station_uid )); then
+    echo "Use sudo rt to run as the configured station operator ($RT_STATION_USER)." >&2
+    exit 1
+fi
+export ROBOTENDING_LEGACY_WORKSPACE ROBOTENDING_DEVICE_PYTHONPATH
+exec "$cli" "$@"

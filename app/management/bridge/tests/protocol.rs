@@ -1,0 +1,42 @@
+use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+
+#[test]
+fn routes_only_supported_commands_and_preserves_failures() {
+    let directory = std::env::temp_dir().join(format!("rt bridge test {}", std::process::id()));
+    fs::create_dir_all(&directory).unwrap();
+    let fake_cli = directory.join("fake cli");
+    fs::write(
+        &fake_cli,
+        "#!/bin/sh\nprintf '%s' \"$1\"\nexit \"${STUB_EXIT:-0}\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake_cli, fs::Permissions::from_mode(0o700)).unwrap();
+    for action in ["start", "restart", "stop", "status"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_rt-system-bridge"))
+            .env("RT_CLI_BIN", &fake_cli)
+            .arg(action)
+            .output()
+            .unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(reply["ok"], true);
+        assert_eq!(reply["output"], action);
+    }
+    for args in [vec!["shell"], vec!["start", "extra"], vec![]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_rt-system-bridge"))
+            .args(args)
+            .output()
+            .unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(reply["ok"], false);
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_rt-system-bridge"))
+        .env("RT_CLI_BIN", &fake_cli)
+        .env("STUB_EXIT", "17")
+        .arg("start")
+        .output()
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["ok"], false);
+    assert!(reply["output"].as_str().unwrap().contains("17"));
+    fs::remove_dir_all(directory).unwrap();
+}

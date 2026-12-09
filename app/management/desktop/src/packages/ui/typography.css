@@ -1,0 +1,23 @@
+@font-face {
+  font-family: "Cinzel Decorative";
+  src: url("./lib/fonts/cinzel-decorative/CinzelDecorative-Regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "LXGW WenKai TC";
+  src: url("./lib/fonts/lxgw-wenkai-tc/LXGWWenKaiTC-Regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "LXGW WenKai TC";
+  src: url("./lib/fonts/lxgw-wenkai-tc/LXGWWenKaiTC-Medium.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+}

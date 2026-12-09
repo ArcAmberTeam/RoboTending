@@ -1,0 +1,5 @@
+rt-cli (0.1.0) unstable; urgency=medium
+
+  * Install the rt command and configure the station workspace.
+
+ -- reBotArm Maintainers <support@example.com>  Sun, 06 Dec 2026 08:00:00 +0800

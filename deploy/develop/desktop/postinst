@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+if [ "$1" = configure ]; then
+    /usr/lib/robotending-manager/session-control start
+fi

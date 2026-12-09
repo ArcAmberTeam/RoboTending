@@ -1,0 +1,14 @@
+Source: rt-cli
+Section: utils
+Priority: optional
+Maintainer: reBotArm Maintainers <support@example.com>
+Build-Depends: debhelper-compat (= 13), cargo, rustc (>= 1.62)
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: rt-cli
+Architecture: linux-any
+Depends: ${shlibs:Depends}, ${misc:Depends}, util-linux, procps
+Description: command-line launcher for a RoboTending station
+ Starts the physical robot backend and queries its control mode using the
+ station's existing ROS 2 workspace and device SDKs.

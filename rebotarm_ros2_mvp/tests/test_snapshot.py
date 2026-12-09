@@ -1,1 +1,1 @@
-../../app/operator_tk/test/test_snapshot.py
+../../ros/src/robotending/test/test_snapshot.py

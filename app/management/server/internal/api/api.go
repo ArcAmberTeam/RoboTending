@@ -1,0 +1,140 @@
+// Package api owns the management API and serializes station changes.
+package api
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"robotending/management/internal/bridge"
+)
+
+type Station interface {
+	Run(context.Context, string) (bridge.Reply, error)
+	Control(context.Context, []byte) (bridge.Reply, error)
+}
+
+type server struct {
+	station Station
+	token   string
+	busy    atomic.Bool
+}
+
+type component struct {
+	ID        string `json:"id"`
+	Available bool   `json:"available"`
+	Output    string `json:"output"`
+}
+
+func New(station Station, token string) http.Handler {
+	s := &server{station: station, token: token}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/status", s.status)
+	mux.HandleFunc("POST /v1/actions/{action}", s.action)
+	mux.HandleFunc("POST /v1/operator", s.operator)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		supplied := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if token == "" || subtle.ConstantTimeCompare([]byte(supplied), []byte(s.token)) != 1 {
+			respond(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *server) operator(w http.ResponseWriter, r *http.Request) {
+	input, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
+	var request struct {
+		Action string `json:"action"`
+	}
+	if err != nil || json.Unmarshal(input, &request) != nil {
+		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid operator request"})
+		return
+	}
+	switch request.Action {
+	case "state", "enable", "disable", "hold", "return_zero", "snapshot", "rviz_mode", "tag", "approach", "arm102", "zero", "undo", "target", "speed", "open_rviz", "detach":
+	default:
+		respond(w, http.StatusBadRequest, map[string]string{"error": "Unsupported operator action"})
+		return
+	}
+	if request.Action != "state" && request.Action != "hold" && request.Action != "detach" {
+		if !s.busy.CompareAndSwap(false, true) {
+			respond(w, http.StatusConflict, map[string]string{"error": "A station operation is already running"})
+			return
+		}
+		defer s.busy.Store(false)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+	defer cancel()
+	reply, err := s.station.Control(ctx, input)
+	if err != nil {
+		respond(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+	} else if !reply.OK {
+		respond(w, http.StatusUnprocessableEntity, map[string]string{"error": reply.Output})
+	} else {
+		respond(w, http.StatusOK, reply.Data)
+	}
+}
+
+func respond(w http.ResponseWriter, code int, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(data)
+}
+
+func (s *server) status(w http.ResponseWriter, r *http.Request) {
+	components := make([]component, 3)
+	var waiting sync.WaitGroup
+	for index, name := range []string{"status", "ros", "system"} {
+		waiting.Add(1)
+		go func(index int, name string) {
+			defer waiting.Done()
+			ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+			defer cancel()
+			reply, err := s.station.Run(ctx, name)
+			if err != nil {
+				reply = bridge.Reply{Output: err.Error()}
+			}
+			components[index] = component{ID: name, Available: reply.OK, Output: reply.Output}
+		}(index, name)
+	}
+	waiting.Wait()
+	respond(w, http.StatusOK, map[string]any{
+		"components": components, "busy": s.busy.Load(), "checkedAt": time.Now().UTC(),
+	})
+}
+
+func (s *server) action(w http.ResponseWriter, r *http.Request) {
+	action := r.PathValue("action")
+	switch action {
+	case "start", "restart", "stop":
+	default:
+		respond(w, http.StatusBadRequest, map[string]string{"error": "Unsupported action"})
+		return
+	}
+	if !s.busy.CompareAndSwap(false, true) {
+		respond(w, http.StatusConflict, map[string]string{"error": "A station operation is already running"})
+		return
+	}
+	defer s.busy.Store(false)
+	// An accepted operation completes even if the window closes its HTTP request.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 90*time.Second)
+	defer cancel()
+	reply, err := s.station.Run(ctx, action)
+	if err != nil {
+		respond(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	if !reply.OK {
+		respond(w, http.StatusUnprocessableEntity, map[string]string{"error": reply.Output})
+		return
+	}
+	respond(w, http.StatusOK, reply)
+}
