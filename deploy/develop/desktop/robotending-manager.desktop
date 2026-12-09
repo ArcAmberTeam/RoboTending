@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=RoboTending
+Exec=/usr/bin/robotending-manager
+TryExec=/usr/bin/robotending-manager
+Terminal=false
+Categories=Utility;
+X-GNOME-Autostart-enabled=true

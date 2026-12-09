@@ -9,8 +9,45 @@ on:
 permissions: {}
 
 jobs:
+  management:
+    name: Build and verify the desktop
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Test native management services
+        run: |
+          set -euo pipefail
+          (cd app/management/server && go test -race ./...)
+          (cd app/management/bridge && cargo test --locked)
+          (cd app/RT_Cli && cargo test --locked)
+      - name: Build the installed Electron application
+        working-directory: app/management/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run package
+          test -x release/linux-unpacked/robotending-manager
+          tar -C release -cf "$RUNNER_TEMP/manager-linux-amd64.tar" linux-unpacked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manager-linux-amd64
+          path: ${{ runner.temp }}/manager-linux-amd64.tar
+          if-no-files-found: error
+          retention-days: 3
+
   verify:
     name: ROS Jazzy regression
+    needs: management
     runs-on: ubuntu-24.04
     container: ros:jazzy-ros-base
     permissions:
@@ -28,9 +65,17 @@ jobs:
         run: |
           set -eo pipefail
           apt-get update -qq
-          apt-get install -y --no-install-recommends python3-rosdep python3-colcon-common-extensions python3-pip openssl
+          apt-get install -y --no-install-recommends python3-rosdep python3-colcon-common-extensions python3-pip python3-pytest openssl
           rosdep update --rosdistro jazzy
           rosdep install --rosdistro jazzy --from-paths ros/src --ignore-src -y
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manager-linux-amd64
+          path: ${{ runner.temp }}
+      - name: Unpack the verified desktop
+        run: |
+          mkdir -p app/management/desktop/release
+          tar -C app/management/desktop/release -xf "$RUNNER_TEMP/manager-linux-amd64.tar"
       - name: Build, test and package the installed runtime
         run: |
           set -eo pipefail
@@ -43,10 +88,14 @@ jobs:
           python3 -m pip install --disable-pip-version-check --target "$site" --only-binary=:all: --no-deps motorbridge==0.5.6 motorbridge-smart-servo==0.0.4 opencv-contrib-python-headless==4.11.0.86
           python3 -c 'from robotending_core.vision.vision_camera import create_detector; create_detector("36h11")'
           python3 -m unittest discover -s rebotarm_ros2_mvp/tests -v
+          python3 -m pytest ros/src/robotending/test/test_operator_requests.py ros/src/robotending/test/test_snapshot.py
           python3 -m unittest discover -s ros/src/rebotarmcontroller/test -v
           python3 -m unittest discover -s deploy/develop/test -v
           bash deploy/develop/build-deb.sh
           apt-get -y --no-remove --no-install-recommends install "$RUNNER_TEMP/packages/robotending-runtime_amd64.deb"
+          test -x /opt/robotending-manager/robotending-manager
+          test -f /etc/xdg/autostart/robotending-manager.desktop
+          test -f /usr/lib/systemd/sleep.conf.d/60-robotending.conf
           cp "$RUNNER_TEMP/packages/robotending-runtime_amd64.deb" "$GITHUB_WORKSPACE/"
           cd /tmp
           env -i HOME="$HOME" PATH=/usr/bin:/bin bash -ec 'source /opt/robotending/share/robotending/launchers/ros-environment.sh && ros2 pkg prefix robotending && /opt/robotending/share/robotending/launchers/run-ik-sim.sh --show-args'
@@ -60,7 +109,7 @@ jobs:
           retention-days: 3
 
   publish:
-    name: Sign and publish the verified ROS package
+    name: Sign and publish the verified desktop and ROS package
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     needs: verify
     runs-on: ubuntu-24.04
@@ -91,7 +140,7 @@ jobs:
             [[ "$visibility" == true ]] || exit 0
           else
             gh release create "$tag" -R "$repo" --target "$GITHUB_SHA" --draft --prerelease --latest=false \
-              --title "ROS develop ${GITHUB_SHA:0:12}" --notes "Verified Ubuntu 24.04 amd64 runtime for $GITHUB_SHA."
+              --title "RoboTending develop ${GITHUB_SHA:0:12}" --notes "Verified Ubuntu 24.04 amd64 desktop and ROS runtime for $GITHUB_SHA."
           fi
           gh release upload "$tag" -R "$repo" robotending-runtime_amd64.deb{,.sig} --clobber
           gh release edit "$tag" -R "$repo" --draft=false --prerelease --latest=false

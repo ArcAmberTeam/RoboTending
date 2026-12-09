@@ -1,0 +1,80 @@
+{
+  "name": "robotending-manager",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RoboTending station management desktop",
+  "author": "RoboTending",
+  "main": "out/main/index.js",
+  "scripts": {
+    "postinstall": "install-electron",
+    "dev": "npm run build:native && vite",
+    "dev:desktop": "npm run build:native && electron-vite dev",
+    "build:native": "node scripts/build-native.mjs",
+    "build": "npm run check && npm run build:native && electron-vite build",
+    "start": "electron-vite preview",
+    "package": "npm run build && electron-builder --dir",
+    "check": "tsc --noEmit && npm run lint:boundaries",
+    "lint:boundaries": "depcruise src electron runtime vite.config.ts electron.vite.config.ts renderer.config.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
+    "@radix-ui/react-slot": "^1.2.3",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tailwind-merge": "^3.3.0",
+    "three": "0.187.0",
+    "urdf-loader": "0.13.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@types/three": "0.187.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "dependency-cruiser": "^17.0.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^5.0.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0"
+  },
+  "build": {
+    "appId": "com.robotending.manager",
+    "productName": "RoboTending Manager",
+    "executableName": "robotending-manager",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": "station"
+      }
+    ],
+    "linux": {
+      "category": "Utility",
+      "target": [
+        "dir"
+      ]
+    },
+    "mac": {
+      "target": [
+        "dir"
+      ]
+    }
+  },
+  "overrides": {
+    "tar": "^8.0.2"
+  },
+  "allowScripts": {
+    "electron": true,
+    "esbuild": true
+  }
+}

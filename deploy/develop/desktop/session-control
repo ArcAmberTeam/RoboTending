@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Package lifecycle entry point: manage consoles in local desktop sessions."""
+
+import os
+from pathlib import Path
+import pwd
+import subprocess
+import sys
+
+
+def main(action):
+    if action not in ("start", "stop"):
+        raise ValueError("Expected start or stop")
+    # Containers and boot-time upgrades have no desktop; XDG autostart handles login.
+    if not Path("/run/systemd/system").is_dir():
+        return
+    for bus in Path("/run/user").glob("[0-9]*/bus"):
+        uid = int(bus.parent.name)
+        if uid == 0:
+            continue
+        try:
+            user = pwd.getpwuid(uid).pw_name
+        except KeyError:
+            continue
+        prefix = ["runuser", "-u", user, "--", "env",
+                  "XDG_RUNTIME_DIR=" + str(bus.parent),
+                  "DBUS_SESSION_BUS_ADDRESS=unix:path=" + str(bus),
+                  "systemctl", "--user"]
+        def command(*args, check=True):
+            return subprocess.run(prefix + list(args), check=check, timeout=130)
+        command("daemon-reload")
+        if action == "stop":
+            # Stop only the packaged console; never terminate unrelated user processes.
+            command("stop", "robotending-manager.service")
+        elif command("is-active", "--quiet", "graphical-session.target", check=False).returncode == 0:
+            command("restart", "robotending-manager.service")
+
+
+if __name__ == "__main__":
+    if os.geteuid() != 0:
+        sys.exit("Package session management must run as root")
+    main(sys.argv[1])

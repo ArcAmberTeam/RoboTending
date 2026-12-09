@@ -1,0 +1,6 @@
+desktop/node_modules/
+desktop/out/
+desktop/resources/
+desktop/public/robot/
+desktop/release/
+bridge/target/

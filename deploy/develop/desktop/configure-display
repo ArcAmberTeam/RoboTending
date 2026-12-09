@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# GNOME preferences are persistent and belong to the desktop user.
+if command -v gsettings >/dev/null; then
+    schemas=$(gsettings list-schemas)
+    if [[ $'\n'$schemas$'\n' == *$'\norg.gnome.desktop.session\n'* ]]; then
+        gsettings set org.gnome.desktop.session idle-delay 0 || echo 'Could not disable desktop blanking; check the session policy.' >&2
+    fi
+    if [[ $'\n'$schemas$'\n' == *$'\norg.gnome.settings-daemon.plugins.power\n'* ]]; then
+        gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type nothing || echo 'Could not change AC sleep preference.' >&2
+        gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-battery-type nothing || echo 'Could not change battery sleep preference.' >&2
+    fi
+fi

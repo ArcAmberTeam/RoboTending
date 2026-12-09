@@ -1,0 +1,13 @@
+[Unit]
+Description=RoboTending operator console
+PartOf=graphical-session.target
+After=graphical-session-pre.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/lib/robotending-manager/configure-display
+ExecStart=/opt/robotending-manager/robotending-manager
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=120

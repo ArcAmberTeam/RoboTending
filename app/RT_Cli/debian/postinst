@@ -1,0 +1,47 @@
+#!/bin/bash
+set -eu
+
+config=/etc/default/rt-cli
+if [[ $1 == configure && ! -e $config ]]; then
+    # Prefer a provisioned station over an admin account used only for apt.
+    accounts=("${SUDO_USER:-}" jetson)
+    for home_dir in /home/*; do
+        [[ -d $home_dir ]] && accounts+=("${home_dir##*/}")
+    done
+    station_user=
+    station_home=
+    workspace=
+    for account in "${accounts[@]}"; do
+        [[ -n $account ]] && entry=$(getent passwd "$account") || continue
+        IFS=: read -r name _ uid _ _ home_dir _ <<< "$entry"
+        [[ $uid != 0 && $home_dir == /* ]] || continue
+        if [[ -z $station_user ]]; then
+            station_user=$name
+            station_home=$home_dir
+        fi
+        for candidate in "$home_dir/Desktop/RoboTending/rebotarm_ros2_mvp" \
+                         "$home_dir/rebotarm_ros2_mvp" "$home_dir/RoboTending/rebotarm_ros2_mvp"; do
+            if [[ -x $candidate/desktop-control.sh && -x $candidate/real-arm-control.sh ]]; then
+                station_user=$name
+                station_home=$home_dir
+                workspace=$candidate
+                break 2
+            fi
+        done
+    done
+    station_user=${station_user:-jetson}
+    station_home=${station_home:-/home/jetson}
+    workspace=${workspace:-$station_home/Desktop/RoboTending/rebotarm_ros2_mvp}
+    install -d /etc/default
+    tmp=$(mktemp "${config}.XXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    {
+        printf 'RT_STATION_USER=%q\n' "$station_user"
+        printf 'ROBOTENDING_LEGACY_WORKSPACE=%q\n' "$workspace"
+        printf 'ROBOTENDING_DEVICE_PYTHONPATH=%q\n' "$station_home/miniforge3/envs/rebot_arm/lib/python3.12/site-packages"
+    } > "$tmp"
+    chmod 644 "$tmp"
+    mv -- "$tmp" "$config"
+fi
+
+#DEBHELPER#

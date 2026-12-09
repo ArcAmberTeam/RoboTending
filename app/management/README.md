@@ -1,0 +1,105 @@
+# RoboTending 管理端
+
+独立桌面应用采用 Electron、React、TypeScript、shadcn/ui、Tailwind CSS 和 CSS。
+Go 提供管理 API，Rust 通过 RT_Cli、ROS CLI 和操作系统接口读取状态、执行站点操作。
+
+RoboTending 字标使用本地内置的 Cinzel Decorative Regular，来自 Google Fonts。侧栏中文使用 [霞鹜文楷 TC](https://github.com/lxgw/LxgwWenkaiTC) v1.530 的 Regular 和 Medium 字重，其余区域中文使用系统黑体字体栈（苹方、微软雅黑、思源黑体等），拉丁文字使用 Inter。两款本地字体均采用 SIL OFL 1.1 许可证，字体源文件与来源记录位于 `desktop/src/packages/ui/lib/fonts`，许可证位于 `desktop/public/licenses`，随前端产物一起打包；字体注册入口为 `desktop/src/packages/ui/typography.css`，运行时无需访问外部字体服务。
+
+```text
+Electron renderer → preload → Electron main → Go HTTP API → Rust bridge
+                                                            ├─ RT_Cli
+                                                            ├─ ROS 2
+                                                            └─ OS
+
+Browser dev → Vite /api proxy → Go HTTP API → Rust bridge
+```
+
+当前操作台只显示两个并排视区：左侧夹爪相机，右侧 B601-DM 三维模型。右侧使用 Three.js 和 URDFLoader，支持拖动旋转、滚轮缩放、方向键平移、加减键缩放及 Home / 按钮重置视角；有六轴反馈时同步实际姿态，离线首次打开时标为“模型预览”，反馈中断后保留最后姿态并显示中断状态。这里提供模型可视化，不运行 MuJoCo 物理仿真。相机未连接时显示等待状态。旧的参数、驱动控制及模式按钮已从当前页面移除，后端协议保留。
+
+模型来自仓库 `src/robotending_core/robotending_core/arm/assets/B601-DM`；构建时自动复制 URDF 和视觉网格到前端静态资源中，运行时无需外网。三维视图按交互、尺寸变化和关节反馈重绘，不运行持续空转的渲染循环。
+
+## 运行
+
+需要 Node.js 22.12+、Go 1.22+ 和 Rust stable。运行目标为 Linux Jetson，macOS 可用于开发界面及后端。构建产物使用本机架构，Jetson ARM64 版本需在 Linux ARM64 环境构建。
+
+在仓库根目录运行以下命令。
+
+```bash
+cd app/management/desktop
+npm ci
+npm run dev
+```
+
+`npm run dev` 启动浏览器开发服务，访问 `http://127.0.0.1:5173/`，支持前端热更新。
+Vite 自动启动 Go 后端，并在本地代理中添加认证令牌，浏览器调用实际管理 API。
+启动 Electron 开发窗口使用 `npm run dev:desktop`。两种开发方式默认使用相同端口，分别运行即可。
+
+启动前会构建 Go 服务、Rust bridge 和 RT_Cli，并放入 `desktop/resources`。
+开发启动自动查找仓库中的 `rebotarm_ros2_mvp`。安装版也会查找操作员家目录内的
+`Desktop/RoboTending`、`RoboTending` 和 `rebotarm_ros2_mvp`。
+
+可用环境变量指定实际站点配置。
+
+```bash
+export ROBOTENDING_LEGACY_WORKSPACE=/path/to/RoboTending/rebotarm_ros2_mvp
+export ROBOTENDING_DEVICE_PYTHONPATH=/path/to/device/site-packages
+npm run dev
+```
+
+RT_Cli 默认优先使用 `/usr/bin/rt`，它会加载 `/etc/default/rt-cli` 的站点配置。
+其余环境使用随管理端构建的 RT_Cli。`RT_CLI_BIN` 可覆盖可执行文件路径。
+使用安装的 `rt` 时，请将管理端的工作区变量设为 `/etc/default/rt-cli` 中相同的路径，
+确保 ROS 查询和启停指向同一站点。以安装时配置的非 root 操作员账户运行桌面应用。
+
+## 构建与校验
+
+```bash
+cd app/management/desktop
+npm run build
+npm start
+npm run package
+```
+
+`npm run package` 输出当前平台可运行的应用目录至 `desktop/release`，包含 Go、Rust 和 RT_Cli 可执行文件。ROS、SDK 和站点工作区由目标设备提供。
+
+Electron 窗口默认最大化；打包后的应用在运行期间保持系统和屏幕唤醒。Ubuntu 工作站的签名更新包同时包含桌面与 ROS，安装或升级后自动打开管理端、桌面登录时自启，并设置持久禁止睡眠/休眠及 GNOME 不息屏。安装与电源设置边界、适用平台及恢复方式见 [自动部署说明](../../deploy/develop/README.md)。这些系统设置不在浏览器开发模式中应用。
+
+```bash
+cd app/management/server
+go test -race ./...
+cd ../bridge
+cargo test --locked
+cd ../desktop
+npm run check
+```
+
+Go 仅监听随机的本机回环端口。Node 运行模块生成每次启动的认证令牌。Electron 渲染进程通过命名 IPC 请求操作，浏览器开发通过仅监听本机的 Vite 代理请求操作。令牌保留在 Node 进程中。Go 校验动作并互斥执行，状态读取期限为 12 秒，启停操作期限为 90 秒。超时会终止本次调用的进程组，站点可能已经完成部分启动步骤，需刷新状态后处理。超时响应会明确报告失败，后台不会自动重试启停。
+
+关闭应用时，Go 等待已接受的启停操作结束。RT_Cli 启动的常驻站点进程使用现有站点启动脚本管理。服务重启和停止需要界面确认，操作结果在当前会话内保留最近 30 条。
+
+渲染模块通过 `src/packages` 下的根入口导入，`lib` 为私有实现。`npm run check` 包含 TypeScript 和 dependency-cruiser 边界检查。Go `internal` 包封装 API 与桥接执行，Rust `station` 模块封装系统调用。
+
+桌面快捷方式使用的 `rebotarm_ros2_mvp/run-real-ui.sh` 已指向 Electron。
+部署独立应用时可将 `RT_MANAGER_EXECUTABLE` 设置为应用可执行文件路径。
+原 Tk 界面与包已删除，运动编排及其回归测试迁入 `ros/src/robotending`。首次升级需重新运行 colcon 构建。已有工作区中的旧 `robotending_operator` 安装缓存可在设备升级时清理。
+
+
+## ROS 操作节点
+
+`rt start` 的真机后台启动流程会启动 `operator_gateway`，也可在已加载工作区的终端运行以下命令。
+
+```bash
+ROS_DOMAIN_ID=43 ros2 run robotending operator_gateway
+```
+
+节点复用原有 ROS 服务、MoveIt 动作和单次接近算法，通过权限为 `0600` 的 Unix socket 提供状态与操作请求。默认路径是 `${XDG_STATE_HOME:-~/.local/state}/rebotarm-desktop/operator.sock`，可使用 `RT_OPERATOR_SOCKET` 同时配置节点和管理端。两者使用同一操作员账户运行。
+
+所有请求在 ROS executor 线程校验和执行。界面约每 250 ms 读取状态，相机由节点编码为 JPEG。关闭窗口或连续 3 秒失去操作台连接时，节点对正在进行的归零、单次接近、停稳微调请求保持。持续跟踪模式沿用 ROS 驱动的状态管理。服务回复、运动结果和复测结果通过界面反馈区域显示。
+
+在 ROS Jazzy 工作区构建并加载后运行迁移回归。
+
+```bash
+python3 -m pytest ros/src/robotending/test/test_snapshot.py ros/src/robotending/test/test_operator_requests.py
+```
+
+`test_snapshot.py` 对复杂停稳复测状态使用局部内部替身，沿用迁移前的回归用例。`test_operator_requests.py` 对请求校验使用无设备适配器，验证拒绝无效参数及不可用操作。

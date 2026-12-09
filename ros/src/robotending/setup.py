@@ -24,6 +24,7 @@ setup(
     zip_safe=False,
     entry_points={
         "console_scripts": [
+            "operator_gateway = robotending.operator:main",
             "apriltag_node = robotending.vision.apriltag_node:main",
             "control_mode = robotending.simulation.control_mode:main",
             "leader_bridge = robotending.teleop.leader_bridge:main",

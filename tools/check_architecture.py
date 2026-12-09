@@ -1,4 +1,4 @@
-"""Check the Python dependency boundaries of the operator, ROS nodes and core."""
+"""Check the Python dependency boundaries between ROS nodes and core algorithms."""
 
 import ast
 from graphlib import CycleError, TopologicalSorter
@@ -11,12 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 LAYERS = {
     "robotending_core": ROOT / "src/robotending_core/robotending_core",
     "robotending": ROOT / "ros/src/robotending/robotending",
-    "robotending_operator": ROOT / "app/operator_tk/robotending_operator",
 }
 ALLOWED = {
     "robotending_core": {"robotending_core"},
     "robotending": {"robotending_core", "robotending"},
-    "robotending_operator": set(LAYERS),
 }
 ROS = {"rclpy", "ament_index_python", "tf2_ros", "launch", "launch_ros", "rebotarmcontroller"}
 

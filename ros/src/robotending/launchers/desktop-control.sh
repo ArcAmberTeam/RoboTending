@@ -57,6 +57,11 @@ start_leader_reader() {
 }
 
 start_real_stack() {
+    local operator="$(node_pattern operator_gateway)"'( |$)'
+    if ! pgrep -u "$UID" -f -- "$operator" >/dev/null; then
+        start_background operator-gateway ./run-operator-gateway.sh
+    fi
+    wait_for_process "$operator" || fail "Electron 操作台 ROS 节点未启动。"
     local driver="$(node_pattern real_arm)"'( |$)'
     local readonly="$(node_pattern real_arm)"'$'
     local tracker="$(node_pattern tag_tracking)"' .*hardware:=true( |$)'

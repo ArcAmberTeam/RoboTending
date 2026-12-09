@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if (( EUID == 0 )); then
+    echo 'Open RoboTending from the operator desktop, not as root.' >&2
+    exit 1
+fi
+if [[ -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} ]]; then
+    echo 'RoboTending requires a logged-in graphical desktop.' >&2
+    exit 1
+fi
+# Transfer only desktop connection variables, never the caller's full environment.
+variables=()
+for variable in DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP; do
+    [[ -z ${!variable:-} ]] || variables+=("$variable")
+done
+systemctl --user import-environment "${variables[@]}"
+if systemctl --user is-active --quiet robotending-manager.service; then
+    # The single-instance handler restores/focuses the existing window.
+    exec /opt/robotending-manager/robotending-manager "$@"
+fi
+systemctl --user start robotending-manager.service
