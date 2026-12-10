@@ -118,7 +118,7 @@ class Handling:
                     self.precondition()
                     if self.expect_rviz and self.owner.mode != "rviz": raise ValueError("机械臂已退出取放控制模式")
                     if self.configuration() != self.camera: raise ValueError("取放期间相机配置已改变")
-                    if self.loaded and not .017 <= self.owner.joints["finger_left"] <= .022:
+                    if self.loaded and not .0185 <= self.owner.joints["finger_left"] <= .0215:
                         raise ValueError("夹持开口改变，已停止移动")
                 except ValueError as error: self.stop(str(error))
         for future, deadline, sleeping in tuple(self.waiters):

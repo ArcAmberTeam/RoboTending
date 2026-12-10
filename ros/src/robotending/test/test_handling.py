@@ -135,6 +135,17 @@ def test_pickup_fixture_only_requirement_is_explicit():
     assert set(KINDS["pickup_test"]) == {"fixture"}
 
 
+def test_losing_fixture_and_closing_to_empty_target_stops_the_cycle(tmp_path):
+    task = inert_task(tmp_path)
+    task.prepare({"kind": "pickup_test"})
+    task.stage = "lifting"
+    task.loaded = True
+    task.owner.joints["finger_left"] = .035/2
+    task.poll(time.monotonic())
+    assert task.canceled and "夹持开口改变" in task.error
+    task.owner.halt.assert_called_once()
+
+
 @pytest.mark.parametrize("contact", [True, False])
 def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed_contact(tmp_path, monkeypatch, contact):
     import rclpy
