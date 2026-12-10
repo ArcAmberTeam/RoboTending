@@ -4,7 +4,7 @@
 
 ## 工作站
 
-为 Ubuntu 24.04 amd64 配置带签名的 ROS 2 Jazzy APT 源。所需主机工具为 Python 3、OpenSSL、APT、dpkg 和 systemd。管理员从已核实的版本运行 `sudo bash deploy/develop/install.sh`，将更新器和签名公钥安装到系统目录。定时器开机后启动，此后每三分钟检查一次。更新器核对软件包签名、平台、提交号和递增版本，通过 APT 安装依赖和运行时。安装与升级均不启动机械臂。
+为 Ubuntu 24.04 amd64 配置带签名的 ROS 2 Jazzy APT 源。所需主机工具为 Python 3、OpenSSL、APT、dpkg 和 systemd。管理员从已核实的版本运行 `sudo bash deploy/develop/install.sh`，将更新器和签名公钥安装到系统目录。定时器开机后启动，此后每三分钟检查一次。更新器核对软件包签名、平台、提交号和递增版本，通过 APT 安装依赖和运行时。安装与升级均不使能电机；桌面操作台打开后会自动建立只读通信并显示关节姿态，已有驱动保持原状态。
 
 安装包默认提供以下行为：
 

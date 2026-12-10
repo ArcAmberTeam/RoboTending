@@ -1,0 +1,5 @@
+.notice-dialog { width: min(460px, calc(100vw - 40px)); max-width: none; max-height: calc(100dvh - 48px); padding: 26px; border: 1px solid #d5dfeb; border-radius: 22px; background: #f9fbff; color: #233349; box-shadow: 0 24px 80px rgb(24 43 68 / 20%); }
+.notice-dialog::backdrop { background: rgb(24 37 54 / 30%); backdrop-filter: blur(6px); }
+.notice-dialog h2 { font-size: 18px; }
+.notice-dialog p { margin: 16px 0 24px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.7; }
+.notice-dialog-actions { display: flex; justify-content: flex-end; }

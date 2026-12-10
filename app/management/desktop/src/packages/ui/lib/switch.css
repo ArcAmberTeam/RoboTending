@@ -1,0 +1,12 @@
+.power-switch { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; width: 72px; height: 32px; padding: 3px; border: 0; border-radius: 999px; background: #cbd1d9; transition: background-color 180ms ease; }
+.power-switch[data-state="checked"] { background: #007aff; }
+.power-switch-thumb { display: block; width: 42px; height: 26px; border-radius: 999px; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 14%); transform: translateX(0); transition: transform 180ms cubic-bezier(.2, .8, .2, 1); }
+.power-switch[data-state="checked"] .power-switch-thumb { transform: translateX(24px); }
+.power-switch:focus-visible { outline: 2px solid #007aff; outline-offset: 4px; }
+.power-switch:disabled { cursor: wait; opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .power-switch, .power-switch-thumb { transition: none; } }
+@media (forced-colors: active) {
+  .power-switch { border: 1px solid ButtonText; background: Canvas; }
+  .power-switch[data-state="checked"] { background: Highlight; }
+  .power-switch-thumb { background: ButtonText; }
+}

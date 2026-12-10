@@ -3,10 +3,11 @@
 import type { ComponentProps } from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cn } from "./lib/classes";
+import "./lib/glass.css";
 import "./lib/sidebar.css";
 
 export function Sidebar({ className, ...props }: ComponentProps<"aside">) {
-  return <aside data-slot="sidebar" data-sidebar="sidebar" data-variant="floating" className={cn("glass-sidebar", className)} {...props} />;
+  return <aside data-slot="sidebar" data-sidebar="sidebar" data-variant="floating" className={cn("glass-surface glass-sidebar", className)} {...props} />;
 }
 
 export function SidebarHeader({ className, ...props }: ComponentProps<"div">) {

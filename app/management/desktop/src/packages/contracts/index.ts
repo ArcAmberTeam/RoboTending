@@ -24,7 +24,7 @@ export interface ManagerAPI {
   operator(request: OperatorRequest): Promise<OperatorState | { accepted: boolean }>;
 }
 
-export type OperatorAction = "state" | "enable" | "disable" | "hold" | "return_zero" | "snapshot" | "rviz_mode" | "tag" | "approach" | "arm102" | "zero" | "undo" | "target" | "speed" | "open_rviz" | "detach";
+export type OperatorAction = "state" | "connect" | "enable" | "disable" | "hold" | "return_zero" | "snapshot" | "rviz_mode" | "tag" | "approach" | "arm102" | "zero" | "undo" | "target" | "speed" | "open_rviz" | "detach";
 export interface OperatorRequest {
   action: OperatorAction;
   size?: number;

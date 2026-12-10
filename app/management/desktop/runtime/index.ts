@@ -6,10 +6,11 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Action, ActionResult, ManagerAPI, OperatorRequest, OperatorState, StationStatus } from "../src/packages/contracts";
 
-export function stationEnvironment(appPath: string, resources: string): NodeJS.ProcessEnv {
+export function stationEnvironment(appPath: string, resources: string, installed = false): NodeJS.ProcessEnv {
   const environment = { ...process.env };
   environment.RT_CLI_BIN ??= existsSync("/usr/bin/rt") ? "/usr/bin/rt" : join(resources, "RT_Cli");
   environment.ROBOTENDING_LEGACY_WORKSPACE ??= [
+    ...(installed ? ["/opt/robotending/share/robotending/launchers"] : []),
     resolve(appPath, "../../../rebotarm_ros2_mvp"),
     join(homedir(), "Desktop/RoboTending/rebotarm_ros2_mvp"),
     join(homedir(), "RoboTending/rebotarm_ros2_mvp"),
