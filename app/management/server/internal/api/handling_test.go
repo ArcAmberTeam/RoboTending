@@ -54,7 +54,7 @@ func (s *handlingStation) Control(_ context.Context, input []byte) (bridge.Reply
 
 func TestHandlingStopBypassesLauncherLockAndInvalidatesLateStart(t *testing.T) {
 	station := &handlingStation{launch: make(chan struct{}), release: make(chan struct{})}
-	handler := api.New(station, "secret")
+	handler := api.New(station, "secret", nil)
 	request := func(action string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/v1/operator", strings.NewReader(`{"action":"`+action+`"}`))
 		r.Header.Set("Authorization", "Bearer secret")
@@ -86,7 +86,7 @@ func TestHandlingStopBypassesLauncherLockAndInvalidatesLateStart(t *testing.T) {
 
 func TestStopBeforeROSReservationReplyNeverLaunchesPlanner(t *testing.T) {
 	station := &handlingStation{prepare: make(chan struct{}), prepared: make(chan struct{})}
-	handler := api.New(station, "secret")
+	handler := api.New(station, "secret", nil)
 	request := func(action string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/v1/operator", strings.NewReader(`{"action":"`+action+`"}`))
 		r.Header.Set("Authorization", "Bearer secret")
@@ -114,7 +114,7 @@ func TestStopBeforeROSReservationReplyNeverLaunchesPlanner(t *testing.T) {
 }
 
 func TestHandlingInternalBeginIsNotExposedToBrowser(t *testing.T) {
-	handler := api.New(&handlingStation{}, "secret")
+	handler := api.New(&handlingStation{}, "secret", nil)
 	r := httptest.NewRequest("POST", "/v1/operator", strings.NewReader(`{"action":"cycle_begin","runId":"fake"}`))
 	r.Header.Set("Authorization", "Bearer secret")
 	w := httptest.NewRecorder()

@@ -31,7 +31,7 @@ func TestOperatorRequestValidationAndStructuredReply(t *testing.T) {
 			t.Fatalf("unexpected action: %v", request)
 		}
 		return bridge.Reply{OK: true, Data: json.RawMessage(`{"accepted":true}`)}, nil
-	}), "secret")
+	}), "secret", nil)
 	for _, test := range []struct {
 		input string
 		code  int
@@ -73,7 +73,7 @@ func TestAuthorizationValidationAndFailure(t *testing.T) {
 	handler := api.New(stationFunc(func(ctx context.Context, command string) (bridge.Reply, error) {
 		calls.Add(1)
 		return bridge.Reply{OK: false, Output: "station unavailable"}, nil
-	}), "secret")
+	}), "secret", nil)
 	for _, test := range []struct {
 		path, token string
 		code        int
@@ -102,7 +102,7 @@ func TestOperationsAreSerializedAndReleaseAfterCompletion(t *testing.T) {
 		entered <- struct{}{}
 		<-release
 		return bridge.Reply{OK: true}, nil
-	}), "secret")
+	}), "secret", nil)
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() { done <- request(handler, "POST", "/v1/actions/start", "secret") }()
 	<-entered

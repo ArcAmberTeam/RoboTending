@@ -15,6 +15,7 @@ from sensor_msgs.msg import JointState
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from .motion import ARM
 from .handling_geometry import inverse, tcp
+from .handling_settings import DEFAULT_SPEED_DEG_S, validate_speed
 
 
 def pose_message(matrix):
@@ -26,7 +27,7 @@ def pose_message(matrix):
                 orientation=Quaternion(x=float(xyz[0]), y=float(xyz[1]), z=float(xyz[2]), w=math.cos(angle/2)))
 
 
-def retime(trajectory, start, limits, model, *, cartesian=False):
+def retime(trajectory, start, limits, model, *, cartesian=False, speed_deg_s=DEFAULT_SPEED_DEG_S):
     """Ignore planner timing: enforce the physical driver's slower limits."""
     if set(trajectory.joint_names) != set(ARM) or len(trajectory.joint_names) != 6:
         raise ValueError("规划结果缺少六轴关节")
@@ -37,7 +38,9 @@ def retime(trajectory, start, limits, model, *, cartesian=False):
     result = JointTrajectory(joint_names=list(ARM))
     previous, elapsed = np.array(start), .1
     result.points.append(JointTrajectoryPoint(positions=previous.tolist(), time_from_start=Duration(nanosec=100_000_000)))
-    speed = math.radians(2 if cartesian else 4)
+    configured = validate_speed(speed_deg_s)
+    speed = math.radians(configured * (.5 if cartesian else 1.))
+    linear_speed = .005 * min(1., configured/DEFAULT_SPEED_DEG_S)
     for point in points:
         if not np.all(np.isfinite(point)) or any(not lo <= p <= hi for p, (lo, hi) in zip(point, limits)):
             raise ValueError("规划轨迹超出真机软限位")
@@ -46,7 +49,7 @@ def retime(trajectory, start, limits, model, *, cartesian=False):
         if delta > .18: raise ValueError("规划关节步长过大")
         dt = max(.04, delta/speed)
         if cartesian:
-            dt = max(dt, float(np.linalg.norm(tcp(model, point)[0][:3, 3]-tcp(model, previous)[0][:3, 3]))/.005)
+            dt = max(dt, float(np.linalg.norm(tcp(model, point)[0][:3, 3]-tcp(model, previous)[0][:3, 3]))/linear_speed)
         elapsed += dt
         if elapsed > 85: raise ValueError("单段运动超过 85 秒，请调整工位")
         result.points.append(JointTrajectoryPoint(positions=point.tolist(),
@@ -110,7 +113,7 @@ class HandlingMotion:
             if result.error_code.val != 1: raise ValueError(f"未找到无碰撞路径（{result.error_code.val}）")
             trajectory = result.planned_trajectory.joint_trajectory
         if np.max(np.abs(self.q()-start)) > .01: raise ValueError("规划期间机械臂位置改变")
-        trajectory, duration = retime(trajectory, start, owner.snapshot_limits, owner.snapshot_model, cartesian=cartesian)
+        trajectory, duration = retime(trajectory, start, owner.snapshot_limits, owner.snapshot_model, cartesian=cartesian, speed_deg_s=task.speed_deg_s)
         if interrupt is not None and interrupt(): return False
         if len(trajectory.points) < 2: return True
         result = await task.action(self.arm, FollowJointTrajectory.Goal(trajectory=trajectory), duration+12, interrupt=interrupt)
@@ -135,7 +138,7 @@ class HandlingMotion:
     async def grip(self, opening):
         result = await self.task.action(self.gripper, Grip.Goal(opening_m=float(opening), max_torque_nm=.2), 22)
         if opening > .05:
-            if not result.reached or result.opening_m < .055: raise ValueError("夹爪未完全张开")
+            if not result.reached or result.opening_m < .0565: raise ValueError("夹爪未完全张开")
         elif not result.contact or not .037 <= result.opening_m <= .043:
             raise ValueError(f"未确认夹住 40 mm 夹持槽，实际开口 {result.opening_m*1000:.1f} mm")
         return result

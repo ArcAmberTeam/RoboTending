@@ -9,6 +9,7 @@ import { CanConnection } from "./CanConnection";
 import { CameraConnection } from "./CameraConnection";
 import { CameraViewport } from "./CameraViewport";
 import { CalibrationPanel } from "./CalibrationPanel";
+import { HandlingSettings } from "./HandlingSettings";
 
 const RobotViewport = lazy(() => import("./RobotViewport").then((module) => ({ default: module.RobotViewport })));
 const enabledModes = new Set(["hold", "rviz", "tag", "tag_approach", "arm102"]);
@@ -156,6 +157,7 @@ export function Operator({ api }: { api: ManagerAPI }) {
         <CameraConnection api={api} waiting={connecting} locked={Boolean(pending || selectingCan || state?.busy)}
           vision={state?.vision} onBusy={setSelectingCamera} onError={report} />
       </div>
+      <HandlingSettings api={api} locked={Boolean(pending || requestingHome || state?.busy)} onError={report} />
       <CalibrationPanel api={api} view={state?.vision?.view} operator={state} onError={report} />
     </Card>
     <NoticeDialog notice={notices[0]} onClose={() => setNotices((previous) => previous.slice(1))} />

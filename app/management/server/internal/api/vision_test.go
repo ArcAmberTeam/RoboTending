@@ -16,7 +16,7 @@ func TestCameraValidationAndIndependentVisionStartup(t *testing.T) {
 	handler := api.New(stationFunc(func(_ context.Context, input string) (bridge.Reply, error) {
 		calls = append(calls, input)
 		return bridge.Reply{OK: true, Data: json.RawMessage(`{"cameras":[],"selected":"/dev/video0"}`)}, nil
-	}), "secret")
+	}), "secret", nil)
 	for _, input := range []string{`{"action":"camera_resolution","camera":"/dev/video0","resolution":"4k"}`, `{"action":"camera_resolution","resolution":"720p"}`, `{"action":"state","includeImage":1}`, `{"action":"camera_select"}`, `{"action":"camera_select","camera":"x\n"}`, `{"action":"yolo_enable","enabled":1}`, `{"action":"yolo_enable"}`} {
 		r := httptest.NewRequest("POST", "/v1/operator", strings.NewReader(input))
 		r.Header.Set("Authorization", "Bearer secret")

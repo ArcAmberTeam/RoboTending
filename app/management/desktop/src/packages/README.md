@@ -80,3 +80,11 @@ ROS callbacks. Go validates/serializes writes; Rust only forwards the protocol.
 No location capture, configuration or drag action sends a motion command.
 `ui/dialog.tsx` provides the native controlled settings dialog; location editing
 stays inside the radar. Settings change display FOV only, never motion intrinsics.
+
+`HandlingSettings` renders the Go-owned MySQL speed in the center of the lower
+card and saves on Enter. The injected ManagerAPI remains the only renderer I/O
+boundary. Go's `internal/handlingconfig` adapter owns settings writes; the
+private ROS `HandlingSettings` reader snapshots the same row once before a
+handling run. ROS retains ownership of motion validation, timing and motor
+commands. This settings path does not invoke Rust/system commands or change
+current motion.

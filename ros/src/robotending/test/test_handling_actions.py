@@ -27,6 +27,7 @@ def test_real_action_handles_finish_and_cancel_without_sticking(outcome):
     node.mode = "hold"
     node.halt = lambda: None
     task.active, task.canceled = True, False
+    task.speed_deg_s = None
     task.run_id, task.kind = "test", "pickup_test"
     task.stage, task.label, task.error = "preparing", "", ""
     task.prepared_at = time.monotonic()

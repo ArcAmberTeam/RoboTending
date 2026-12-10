@@ -47,7 +47,7 @@ func TestEnableWaitsForFeedbackAndDriverConfirmation(t *testing.T) {
 			t.Fatalf("unexpected operation %s", command)
 			return bridge.Reply{}, nil
 		}
-	}), "secret")
+	}), "secret", nil)
 	response := enableRequest(handler, context.Background())
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"mode":"rviz"`) {
 		t.Fatalf("unconfirmed enable: %d %s", response.Code, response.Body.String())
@@ -71,7 +71,7 @@ func TestEnableDoesNotArmWhenPreparationOrReadinessFails(t *testing.T) {
 					t.Fatalf("enable sent to unavailable driver: %s", command)
 				}
 				return armReply(state), nil
-			}), "secret")
+			}), "secret", nil)
 			if response := enableRequest(handler, context.Background()); response.Code == http.StatusOK {
 				t.Fatalf("unavailable driver accepted: %s", response.Body.String())
 			}
@@ -111,7 +111,7 @@ func TestEnableFailureIsNotRetriedOrReportedAsSuccess(t *testing.T) {
 					}
 					return armReply(`{"mode":"fault","notice":"motor refused enable"}`), nil
 				}
-			}), "secret")
+			}), "secret", nil)
 			response := enableRequest(handler, ctx)
 			if response.Code == http.StatusOK || enableCalls != 1 {
 				t.Fatalf("unsafe retry or false success: calls=%d response=%s", enableCalls, response.Body.String())
@@ -129,7 +129,7 @@ func TestEnableAlreadyEnabledDoesNotSendAnotherMotorCommand(t *testing.T) {
 			t.Fatalf("repeated motor enable: %s", command)
 		}
 		return armReply(`{"mode":"hold","feedback":true}`), nil
-	}), "secret")
+	}), "secret", nil)
 	if response := enableRequest(handler, context.Background()); response.Code != http.StatusOK {
 		t.Fatalf("already enabled state lost: %s", response.Body.String())
 	}
@@ -147,7 +147,7 @@ func TestEnableNeverUsesStaleFeedback(t *testing.T) {
 		}
 		cancel()
 		return armReply(`{"mode":"disabled","feedback":false,"allowed":{"enable":true}}`), nil
-	}), "secret")
+	}), "secret", nil)
 	if response := enableRequest(handler, ctx); response.Code == http.StatusOK {
 		t.Fatal("stale feedback accepted")
 	}
@@ -162,7 +162,7 @@ func TestEnableSerializesOperationsButAllowsStateReads(t *testing.T) {
 			return bridge.Reply{OK: true}, nil
 		}
 		return armReply(`{"mode":"hold","feedback":true}`), nil
-	}), "secret")
+	}), "secret", nil)
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() { done <- enableRequest(handler, context.Background()) }()
 	<-entered

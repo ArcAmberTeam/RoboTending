@@ -115,6 +115,7 @@ def inert_task(tmp_path):
         size=40., vision=vision, availability=lambda now: ({}, False), halt=Mock())
     task.owner.joint_history=[(time.monotonic()-age,np.zeros(6)) for age in (.3,.2,.1,0)]
     task.active = task.canceled = task.loaded = False
+    task.speed_deg_s = None
     task.kind = task.run_id = task.label = task.stage = task.error = ""
     task.handles, task.waiters = [], []
     task.pending_goals = set()
@@ -225,11 +226,19 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
     from rclpy.task import Future
     from robotending.operator import handling as implementation
     calls = []
+    configured = {"speed":6.5,"reads":0}
+    def load_speed():
+        configured["reads"] += 1
+        return configured["speed"]
+    monkeypatch.setattr(implementation,"HandlingSettings",lambda:SimpleNamespace(load=load_speed))
     class Motion:
         def __init__(self, task): self.task = task
         def ready(self): return True
         def q(self): return np.zeros(6)
-        async def move(self, target, **options): calls.append((self.task.stage, np.array(target)))
+        async def move(self, target, **options):
+            assert self.task.speed_deg_s == 6.5
+            configured["speed"] = 3.  # A later database change cannot change this run.
+            calls.append((self.task.stage, np.array(target)))
         async def grip(self, opening):
             calls.append(("grip", opening))
             if opening < .05 and not contact: raise ValueError("empty grip")
@@ -282,7 +291,9 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
         executor.spin_until_future_complete(task.running,timeout_sec=5)
         assert task.running.done()
         stages=[stage for stage,_ in calls]
-        assert stages.index("located") < stages.index("grip")
+        assert stages.index("located") < stages.index("grip") < stages.index("approaching")
+        assert next(value for stage,value in calls if stage=="grip") == .057
+        assert configured["reads"] == 1 and task.speed_deg_s == 6.5
         if contact:
             assert task.stage=="complete"
             assert stages.index("attached") < stages.index("lifting") < stages.index("retracting") < stages.index("placing")
@@ -313,3 +324,11 @@ def test_visible_but_invalid_pose_does_not_restart_downward_search():
     with pytest.raises(ValueError,match="已识别 AprilTag，但定位未通过"):
         asyncio.run(task.find(hint))
     assert moves == ["aligning"]
+
+
+@pytest.mark.parametrize("offset",[12.,30.])
+def test_reprojection_tolerance_accepts_requested_ten_pixel_range(offset):
+    image,_=frame()
+    for corner in image.detections[0].corners: corner.x+=offset
+    _,error,_=board_observation(image,462.)
+    assert 1.8 < error < 10.

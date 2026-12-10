@@ -38,7 +38,7 @@ func TestConnectionWaitsForFreshJointsWithoutPowerCommands(t *testing.T) {
 			t.Fatalf("automatic connection changed motor state: %s", command)
 			return bridge.Reply{}, nil
 		}
-	}), "secret")
+	}), "secret", nil)
 	response := connectRequest(handler, context.Background())
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"joints":[1,2,3,4,5,6]`) {
 		t.Fatalf("joint feedback lost: %d %s", response.Code, response.Body.String())
@@ -60,7 +60,7 @@ func TestConnectionPreservesExistingDriverModesAndBusyState(t *testing.T) {
 					t.Fatalf("connection changed existing state: %s", command)
 				}
 				return armReply(state), nil
-			}), "secret")
+			}), "secret", nil)
 			response := connectRequest(handler, context.Background())
 			if response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != state {
 				t.Fatalf("driver state not preserved: %s", response.Body.String())
@@ -86,7 +86,7 @@ func TestConnectionFailureNeverArmsOrReportsStaleDataAsSuccess(t *testing.T) {
 				}
 				cancel()
 				return armReply(`{"mode":"read_only","feedback":false}`), nil
-			}), "secret")
+			}), "secret", nil)
 			if response := connectRequest(handler, ctx); response.Code == http.StatusOK {
 				t.Fatalf("connection failure accepted: %s", response.Body.String())
 			}
@@ -106,7 +106,7 @@ func TestConnectionSerializesWithEnableAndAllowsStatePolling(t *testing.T) {
 			t.Fatalf("power request raced with startup: %s", command)
 		}
 		return armReply(`{"mode":"read_only","feedback":true}`), nil
-	}), "secret")
+	}), "secret", nil)
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() { done <- connectRequest(handler, context.Background()) }()
 	<-entered

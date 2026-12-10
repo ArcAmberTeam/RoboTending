@@ -16,7 +16,7 @@ func TestCalibrationRequestsValidateAndPreserveCoordinates(t *testing.T) {
 	handler := api.New(stationFunc(func(_ context.Context, input string) (bridge.Reply, error) {
 		calls = append(calls, input)
 		return bridge.Reply{OK: true, Data: json.RawMessage(`{"configured":true,"locations":{}}`)}, nil
-	}), "secret")
+	}), "secret", nil)
 	request := func(input string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/v1/operator", strings.NewReader(input))
 		r.Header.Set("Authorization", "Bearer secret")

@@ -23,6 +23,7 @@ from .handling_geometry import (TAG_CAD, LIFT, RETRACT, search_from_record, down
 from .handling_motion import HandlingMotion
 from .handling_scene import HandlingScene
 from .handling_view import HandlingView, TagsMissing
+from .handling_settings import HandlingSettings
 
 
 KINDS = {"pickup_test": ("fixture", "fixture"), "collect": ("fixture", "output_tray"),
@@ -33,6 +34,8 @@ class Handling:
     def __init__(self, owner):
         self.owner = owner
         self.motion, self.scene = HandlingMotion(self), HandlingScene(self)
+        self.settings = HandlingSettings()
+        self.speed_deg_s = None
         self.view = HandlingView(self)
         self.tag_turns = None
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="handling-geometry")
@@ -50,7 +53,7 @@ class Handling:
 
     def state(self):
         return dict(active=self.active, kind=self.kind, stage=self.stage, label=self.label,
-                    error=self.error, runId=self.run_id)
+                    error=self.error, runId=self.run_id, speedDegS=self.speed_deg_s)
 
     def set_stage(self, stage, label):
         self.stage, self.label = stage, label
@@ -86,6 +89,7 @@ class Handling:
         self.expect_rviz = False
         self.running = None
         self.tag_turns = None
+        self.speed_deg_s = None
         self.prepared_at = time.monotonic()
         self.camera = self.configuration()
         self.set_stage("preparing", "准备取放服务")
@@ -393,6 +397,7 @@ class Handling:
 
     async def run(self):
         try:
+            self.speed_deg_s = await self.compute(self.settings.load)
             records = await self.compute(self.owner.locations.store.load)
             source_key, destination_key = KINDS[self.kind]
             if source_key not in records or destination_key not in records:

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"robotending/management/internal/bridge"
+	"robotending/management/internal/handlingconfig"
 )
 
 type Station interface {
@@ -20,7 +21,13 @@ type Station interface {
 	Control(context.Context, []byte) (bridge.Reply, error)
 }
 
+type HandlingSettingsStore interface {
+	Load(context.Context) (handlingconfig.Settings, error)
+	Save(context.Context, float64) (handlingconfig.Settings, error)
+}
+
 type server struct {
+	settings      HandlingSettingsStore
 	station       Station
 	token         string
 	busy          atomic.Bool
@@ -33,8 +40,8 @@ type component struct {
 	Output    string `json:"output"`
 }
 
-func New(station Station, token string) http.Handler {
-	s := &server{station: station, token: token}
+func New(station Station, token string, settings HandlingSettingsStore) http.Handler {
+	s := &server{station: station, token: token, settings: settings}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/status", s.status)
 	mux.HandleFunc("POST /v1/actions/{action}", s.action)
@@ -53,6 +60,7 @@ func New(station Station, token string) http.Handler {
 func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 	input, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
 	var request struct {
+		SpeedDegS     *float64 `json:"speedDegS"`
 		Draft         string   `json:"draft"`
 		XMM           *float64 `json:"xMm"`
 		YMM           *float64 `json:"yMm"`
@@ -73,11 +81,21 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch request.Action {
-	case "pickup_test", "collect", "feed", "cycle_stop", "cycle_state", "cycle_reset":
+	case "pickup_test", "collect", "feed", "cycle_stop", "cycle_state", "cycle_reset", "handling_settings", "handling_settings_save":
 	case "state", "can_list", "can_select", "camera_list", "camera_select", "camera_resolutions", "camera_resolution", "camera_frame", "vision_state", "vision_connect", "yolo_enable", "camera_view_set", "calibration_state", "calibration_begin", "calibration_preview", "calibration_save", "connect", "enable", "disable", "hold", "return_zero", "snapshot", "rviz_mode", "tag", "approach", "arm102", "zero", "undo", "target", "speed", "open_rviz", "detach":
 	default:
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Unsupported operator action"})
 		return
+	}
+	if request.Action == "handling_settings_save" {
+		if request.SpeedDegS == nil {
+			respond(w, http.StatusBadRequest, map[string]string{"error": "请输入机械臂速度"})
+			return
+		}
+		if _, err := handlingconfig.Values(*request.SpeedDegS); err != nil {
+			respond(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
 	}
 	if request.Action == "can_select" && (len(request.Interface) == 0 || len(request.Interface) > 512 || strings.ContainsAny(request.Interface, "\x00\r\n")) {
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid CAN interface"})
@@ -111,7 +129,7 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid calibration point"})
 		return
 	}
-	if request.Action != "cycle_stop" && request.Action != "cycle_state" && request.Action != "state" && request.Action != "can_list" && request.Action != "camera_list" && request.Action != "camera_resolutions" && request.Action != "camera_frame" && request.Action != "vision_state" && request.Action != "calibration_state" && request.Action != "hold" && request.Action != "detach" {
+	if request.Action != "handling_settings" && request.Action != "cycle_stop" && request.Action != "cycle_state" && request.Action != "state" && request.Action != "can_list" && request.Action != "camera_list" && request.Action != "camera_resolutions" && request.Action != "camera_frame" && request.Action != "vision_state" && request.Action != "calibration_state" && request.Action != "hold" && request.Action != "detach" {
 		if !s.busy.CompareAndSwap(false, true) {
 			respond(w, http.StatusConflict, map[string]string{"error": "A station operation is already running"})
 			return
@@ -128,6 +146,24 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if request.Action == "cycle_stop" || request.Action == "hold" || request.Action == "detach" {
 		s.handlingEpoch.Add(1)
+	}
+	if request.Action == "handling_settings" || request.Action == "handling_settings_save" {
+		if s.settings == nil {
+			respond(w, http.StatusServiceUnavailable, map[string]string{"error": "本地 MySQL 速度服务不可用"})
+			return
+		}
+		var value handlingconfig.Settings
+		if request.Action == "handling_settings_save" {
+			value, err = s.settings.Save(ctx, *request.SpeedDegS)
+		} else {
+			value, err = s.settings.Load(ctx)
+		}
+		if err != nil {
+			respond(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		} else {
+			respond(w, http.StatusOK, value)
+		}
+		return
 	}
 	var reply bridge.Reply
 	if request.Action == "pickup_test" || request.Action == "collect" || request.Action == "feed" {

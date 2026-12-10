@@ -14,8 +14,15 @@ CREATE TABLE IF NOT EXISTS robotending.calibration_locations (
     payload JSON NOT NULL,
     updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
 );
+CREATE TABLE IF NOT EXISTS robotending.handling_settings (
+    id TINYINT PRIMARY KEY CHECK (id = 1),
+    speed_deg_s DOUBLE NOT NULL CHECK (speed_deg_s BETWEEN 1 AND 10),
+    updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+);
+INSERT IGNORE INTO robotending.handling_settings (id, speed_deg_s) VALUES (1, 4);
 CREATE USER IF NOT EXISTS '$database_user'@'localhost' IDENTIFIED WITH auth_socket AS '$operator_user';
 GRANT SELECT, INSERT, UPDATE ON robotending.calibration_locations TO '$database_user'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON robotending.handling_settings TO '$database_user'@'localhost';
 SQL
 runuser -u "$operator_user" -- mysql --protocol=socket -u "$database_user" robotending \
     -e 'SELECT COUNT(*) AS saved_locations FROM calibration_locations;'

@@ -42,7 +42,7 @@ func TestDisableWaitsForFreshConfirmationWithoutStartingServices(t *testing.T) {
 			t.Fatalf("disable must not start or restart services: %s", command)
 			return bridge.Reply{}, nil
 		}
-	}), "secret")
+	}), "secret", nil)
 	response := disableRequest(handler, context.Background())
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"mode":"disabled"`) || len(states) != 0 {
 		t.Fatalf("unconfirmed disable: %d %s", response.Code, response.Body.String())
@@ -89,7 +89,7 @@ func TestDisableFailureIsNotRetriedOrReportedAsSuccess(t *testing.T) {
 					t.Fatalf("disable must not start or restart services: %s", command)
 					return bridge.Reply{}, nil
 				}
-			}), "secret")
+			}), "secret", nil)
 			response := disableRequest(handler, ctx)
 			if response.Code == http.StatusOK || disableCalls != 1 {
 				t.Fatalf("unsafe retry or false success: calls=%d response=%s", disableCalls, response.Body.String())
@@ -105,7 +105,7 @@ func TestAlreadyDisabledDoesNotSendAnotherMotorCommand(t *testing.T) {
 				t.Fatalf("unexpected motor command: %s", command)
 			}
 			return armReply(state), nil
-		}), "secret")
+		}), "secret", nil)
 		if response := disableRequest(handler, context.Background()); response.Code != http.StatusOK {
 			t.Fatalf("already disabled state lost: %s", response.Body.String())
 		}

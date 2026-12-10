@@ -15,6 +15,7 @@ import (
 
 	"robotending/management/internal/api"
 	"robotending/management/internal/bridge"
+	"robotending/management/internal/handlingconfig"
 )
 
 func main() {
@@ -28,8 +29,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	settings, err := handlingconfig.New()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer settings.Close()
 	server := &http.Server{
-		Handler:           api.New(bridge.Client{Binary: *binary}, token),
+		Handler:           api.New(bridge.Client{Binary: *binary}, token, settings),
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

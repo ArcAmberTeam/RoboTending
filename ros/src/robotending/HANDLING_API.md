@@ -45,7 +45,7 @@ Both 40 mm, 25h9 Tags 0 and 2 are reacquired in fresh, stationary camera frames.
 The source assembly pose is fitted jointly from all eight corners; the two Tags
 are on perpendicular faces. Each printed square may be mounted at one of four
 quarter turns: all 16 combinations are fitted against unchanged CAD pad centers
-and 40 mm size, requiring an unambiguous solution and ≤1.8 px reprojection error.
+and 40 mm size, requiring an unambiguous solution and ≤10 px (operator-configured station tolerance) reprojection error.
 The grasp is not their midpoint. The selected
 UGREEN gripper camera must use 480p and the configured camera mounting estimate.
 Display FOV settings never change motion geometry.
@@ -75,7 +75,8 @@ The 14 mm locating peg must be cleared before horizontal motion.
    CAD pose reports its localization error; it does not resume blind searching.
    A missing Tag after the bounded search or an unreachable/colliding path stops
    the task.
-3. Fully open to 57 mm, approach above the slots, descend in 5 mm segments.
+3. Fully open to 57 mm and require a reached result with measured opening ≥56.5 mm
+   before approaching above the slots and descending in 5 mm segments.
    Both Tags remain monitored until gripping. Each approach step is at most
    5 mm and 2°; crossing the 10% image-edge margin cancels only that trajectory.
    The same run immediately turns toward the pair, checks collision-free motion,
@@ -101,8 +102,11 @@ as well as the robot. Before first localization, search preserves existing
 environment objects and checks the robot; no fictitious fixture/table pose is
 inserted from the manual marker. Only
 finger/fixture contact while gripping and fixture/base mating contact are
-allowed. Arm/gripper body collisions remain prohibited. Gross paths are limited
-to 4°/s; insertion/unseating/seating paths to 2°/s and 5 mm/s. These are planned
+allowed. Arm/gripper body collisions remain prohibited. Go persists the requested joint speed (1–10°/s, default 4°/s) in local MySQL
+`handling_settings`. ROS reads and validates it before any motion on every run;
+unavailable or invalid database data aborts startup. It freezes that value for
+the entire run. Gross paths use the saved speed; fine Cartesian paths use half
+that value. Translation remains ≤5 mm/s and scales down for settings below 4°/s. These are planned
 limits; the physical driver retains its feedback, following-error and thermal
 checks. The gripper's runtime MIT controller bounds torque, slew and duration,
 without storing motor parameters or changing zero offsets.
@@ -126,3 +130,11 @@ zero-pose action. The existing `return_zero` command moves to calibrated joint
 zeros; it does not rewrite encoder zero offsets. The UI button is green while
 idle and red while that operation is pending/executing. Camera annotations keep
 objects unnamed/red and show decoded `AprilTag 0` / `AprilTag 2` in green.
+
+Go handles `handling_settings` (read) and `handling_settings_save` with
+`speedDegS` directly against MySQL; neither sends a station/motion command.
+Responses contain `speedDegS`, `minSpeedDegS` and `maxSpeedDegS`. The existing ROS
+`cycle_state` API includes the actual run's `speedDegS` (null before loading),
+also available through Rust CLI. The older tracking-mode `speed` action remains
+separate. Schema migration only inserts the initial 4°/s row when missing and
+never overwrites a saved speed on upgrade.

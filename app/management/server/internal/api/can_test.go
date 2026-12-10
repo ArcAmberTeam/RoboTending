@@ -20,7 +20,7 @@ func TestCANValidationAndROSInventory(t *testing.T) {
 			t.Fatalf("unexpected station request: %s", input)
 		}
 		return bridge.Reply{OK: true, Data: json.RawMessage(`{"interfaces":[{"id":"socketcan:can0","available":true}],"selected":"socketcan:can0","canSelect":true}`)}, nil
-	}), "secret")
+	}), "secret", nil)
 	for _, input := range []string{`{"action":"can_select"}`, `{"action":"can_select","interface":1}`, `{"action":"can_select","interface":"x\n"}`, `{"action":"can_select","interface":"` + strings.Repeat("x", 513) + `"}`, `{"action":"can_list"}`} {
 		r := httptest.NewRequest("POST", "/v1/operator", strings.NewReader(input))
 		r.Header.Set("Authorization", "Bearer secret")
@@ -52,7 +52,7 @@ func TestCANSelectionSerializesWithPowerWhileInventoryRemainsReadable(t *testing
 			t.Errorf("unexpected station action: %s", input)
 		}
 		return bridge.Reply{OK: true, Data: json.RawMessage(`{"accepted":true}`)}, nil
-	}), "secret")
+	}), "secret", nil)
 	request := func(input string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/v1/operator", strings.NewReader(input))
 		r.Header.Set("Authorization", "Bearer secret")

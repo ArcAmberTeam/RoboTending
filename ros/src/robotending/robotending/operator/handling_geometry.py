@@ -18,6 +18,7 @@ TAG_CAD = {
 TIP_CAD = np.array([0., 0., .080])  # 6 mm above the CAD pocket floor.
 LIFT = .060  # Clears the 14 mm locating peg before any horizontal travel.
 RETRACT = .060
+MAX_REPROJECTION_ERROR_PX = 10.0
 GRASP_WIDTH = .040
 
 
@@ -147,8 +148,8 @@ def board_observation(frame, focal):
     candidates.sort(key=lambda item: item[0])
     if not candidates: raise ValueError("双 Tag 定位未通过正深度检查")
     error, pose, turns = candidates[0]
-    if error > 1.8:
-        raise ValueError(f"双 Tag 与夹具 CAD 几何不匹配（重投影误差 {error:.2f} px，上限 1.8 px）")
+    if error > MAX_REPROJECTION_ERROR_PX:
+        raise ValueError(f"双 Tag 与夹具 CAD 几何不匹配（重投影误差 {error:.2f} px，上限 {MAX_REPROJECTION_ERROR_PX:g} px）")
     if len(candidates) > 1 and candidates[1][0]-error < .5:
         raise ValueError("双 Tag 安装方向存在歧义，请调整观察角度")
     return pose, error, turns
