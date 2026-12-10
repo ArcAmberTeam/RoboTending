@@ -9,6 +9,7 @@
 安装包默认提供以下行为：
 
 - Electron 安装在 `/opt/robotending-manager`，入口为 `/usr/bin/robotending-manager`，首次显示即最大化。
+- `70-robotending-can.rules` 为当前本地桌面用户授予 HDSC DM USB-CAN（`2e88:4603`）的 `uaccess` 权限，升级时重新加载并触发规则。无桌面会话的站点仍需管理员配置驱动用户的 `dialout`/ACL 权限。
 - 桌面登录时，`/etc/xdg/autostart/robotending-manager.desktop` 启动用户级 `robotending-manager.service`；需要已登录的图形桌面。机器若配置了桌面自动登录，开机即可进入操作台，本包不修改登录认证。
 - 升级先通过用户服务正常关闭旧窗口，等待 Go 后端完成已接受的命令，再安装新版并打开窗口。无图形会话时等下次登录启动。用户服务启动命令失败会让安装配置阶段报错；应用运行错误可在用户服务日志中查看。
 - `/usr/lib/systemd/sleep.conf.d/60-robotending.conf` 持久禁用睡眠、休眠、混合睡眠及先睡眠后休眠；GNOME 用户的空闲息屏时间设为 0，插电和电池模式的自动睡眠设为 `nothing`。Electron 运行时另持有系统和屏幕防休眠请求。

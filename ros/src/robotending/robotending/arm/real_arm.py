@@ -2,7 +2,7 @@
 
 import argparse
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import fcntl
 import math
 import time
@@ -16,7 +16,8 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.task import Future
-from rebotarm_msgs.srv import SetZero
+from rebotarm_msgs.msg import CanInterface
+from rebotarm_msgs.srv import ListCanInterfaces, SelectCanInterface, SetZero
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 from std_srvs.srv import SetBool, Trigger
@@ -27,10 +28,11 @@ from robotending.arm.contract import (
 from robotending_core.arm.tracking_limits import MAX_TAG_SPEED_DEG_S
 from robotending_core.arm.zero_offsets import JointZeroOffsets
 from robotending_core.station_paths import state_directory
+from .can_bus import CanBus, DEFAULT_PORT
 
 
 ZERO_OFFSETS_PATH = state_directory() / "real-arm-zero-offsets.json"
-PORT = "/dev/serial/by-id/usb-HDSC_CDC_Device_00000000050C-if00"
+PORT = DEFAULT_PORT
 STATUS = "/rebotarm/control_mode"
 TAG_WAYPOINT = "/rebotarm/tag_tracking/physical_waypoint"
 FEEDBACK_BOUND_TOLERANCE_RAD = 0.00025
@@ -127,8 +129,8 @@ class MotorSpeedRamp:
 
 
 class DamiaoArm:
-    def __init__(self, port):
-        self.bus = Controller.from_dm_serial(port, 921600)
+    def __init__(self, port, transport="dm-serial"):
+        self.bus = Controller(channel=port) if transport == "socketcan" else Controller.from_dm_serial(port, 921600)
         self.motors = []
         try:
             for i in range(1, 8):
@@ -198,7 +200,8 @@ class DamiaoArm:
 class RealArm(Node):
     def __init__(self, port, motion, test_wrist, zero_path=ZERO_OFFSETS_PATH):
         super().__init__("b601_dm_controller")
-        self.port = port
+        self.can_bus = CanBus()
+        self.transport, self.port = self.can_bus.load(port)
         self.motion = motion or test_wrist
         self.test_wrist = test_wrist
         self.indices = (5,) if test_wrist else tuple(range(6))
@@ -224,6 +227,8 @@ class RealArm(Node):
         self.status = self.create_publisher(String, STATUS, QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.motion_notice = self.create_publisher(String, "/rebotarm/drive_notice", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.set_mode(self.mode)
+        self.create_service(ListCanInterfaces, "/rebotarm/can/list", self.on_can_list)
+        self.create_service(SelectCanInterface, "/rebotarm/can/select", self.on_can_select)
         self.create_service(Trigger, "/rebotarm/enable", self.on_enable)
         self.create_service(Trigger, "/rebotarm/adopt_hold", self.on_adopt_hold)
         self.create_service(Trigger, "/rebotarm/hold", self.on_hold)
@@ -242,6 +247,46 @@ class RealArm(Node):
             goal_callback=self.on_goal, cancel_callback=lambda _: CancelResponse.ACCEPT,
         )
         self.create_timer(TICK_S, self.update)
+
+    def can_select(self):
+        return (self.mode in {"read_only", "disabled"} and not self.powered and not self.granted
+                and self.active is None and not self.goal_reserved
+                and not self.stream_profile
+                and (self.states is None or all(state.status_code == 0 for state in self.states)))
+
+    def on_can_list(self, request, response):
+        response.interfaces = [CanInterface(**asdict(device)) for device in self.can_bus.devices()]
+        response.selected_id = f"{self.transport}:{self.port}"
+        response.can_select = self.can_select()
+        response.message = "" if response.can_select else "请先失能机械臂并结束当前任务"
+        return response
+
+    def on_can_select(self, request, response):
+        response.selected_id = f"{self.transport}:{self.port}"
+        try:
+            if not self.can_select():
+                raise ValueError("请先失能机械臂并结束当前任务")
+            device = self.can_bus.require(request.id)
+            if device.id != response.selected_id:
+                # Executed on the same ROS executor as feedback and motor writes.
+                # No motor command or automatic torque enable during switching.
+                if self.arm is not None:
+                    self.arm.close()
+                    self.arm = None
+                self.can_bus.save(device)
+                self.transport, self.port = device.transport, device.endpoint
+                self.sample = self.raw_sample = self.states = None
+                self.sample_at = self.retry_at = -math.inf
+                self.recent_feedback.clear()
+                self.origin = self.last_goal = None
+            else:
+                self.can_bus.save(device)
+            response.success = True
+            response.selected_id = device.id
+            response.message = "CAN 接口已选择，等待关节反馈"
+        except (OSError, RuntimeError, ValueError) as error:
+            response.message = str(error)
+        return response
 
     def set_mode(self, mode):
         self.stream_profile = None
@@ -636,7 +681,7 @@ class RealArm(Node):
             return
         try:
             if self.arm is None:
-                self.arm = DamiaoArm(self.port)
+                self.arm = DamiaoArm(self.port, self.transport)
             self.raw_sample, self.states = self.arm.sample()
             arm = tuple(
                 raw - offset for raw, offset in zip(self.raw_sample[:6], self.zero.current, strict=True)
@@ -723,7 +768,7 @@ class RealArm(Node):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", default=PORT)
+    parser.add_argument("--port", help="Override the saved CAN selection with a DM serial port")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--motion", action="store_true")
     mode.add_argument("--test-wrist", action="store_true")

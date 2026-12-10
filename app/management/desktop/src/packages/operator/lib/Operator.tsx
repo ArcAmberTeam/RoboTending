@@ -4,6 +4,7 @@ import { Card } from "../../ui/card";
 import { NoticeDialog, type Notice } from "../../ui/notice-dialog";
 import { Switch } from "../../ui/switch";
 import "./operator.css";
+import { CanConnection } from "./CanConnection";
 
 const RobotViewport = lazy(() => import("./RobotViewport").then((module) => ({ default: module.RobotViewport })));
 const enabledModes = new Set(["hold", "rviz", "tag", "tag_approach", "arm102"]);
@@ -15,6 +16,7 @@ export function Operator({ api }: { api: ManagerAPI }) {
   const startup = useRef<{ api: ManagerAPI; result: ReturnType<ManagerAPI["operator"]> } | null>(null);
   const [pending, setPending] = useState<"enable" | "disable">();
   const [enabled, setEnabled] = useState(false);
+  const [selectingCan, setSelectingCan] = useState(false);
   const [notices, setNotices] = useState<Notice[]>([]);
   const powerInFlight = useRef(false);
   const powerRevision = useRef(0);
@@ -120,11 +122,15 @@ export function Operator({ api }: { api: ManagerAPI }) {
       <RobotViewport joints={state?.joints} feedback={state?.feedback ?? false} onError={reportSceneError} />
     </Suspense>
     <Card className="operator-content">
-      <div className="operator-power">
-        <Switch aria-label="机械臂使能" aria-describedby="arm-power-status" checked={enabled}
-          disabled={Boolean(connecting || pending || state?.busy)} aria-busy={Boolean(connecting || pending)}
-          onCheckedChange={(checked) => void setPower(checked)} />
-        <span id="arm-power-status" role="status">{powerLabel}</span>
+      <div className="operator-connections" aria-label="连接列表">
+        <div className="operator-power">
+          <Switch aria-label="机械臂使能" aria-describedby="arm-power-status" checked={enabled}
+            disabled={Boolean(connecting || pending || selectingCan || state?.busy)} aria-busy={Boolean(connecting || pending)}
+            onCheckedChange={(checked) => void setPower(checked)} />
+          <span id="arm-power-status" role="status">{powerLabel}</span>
+        </div>
+        <CanConnection api={api} locked={Boolean(connecting || pending || state?.busy)}
+          onBusy={setSelectingCan} onError={report} />
       </div>
     </Card>
     <NoticeDialog notice={notices[0]} onClose={() => setNotices((previous) => previous.slice(1))} />

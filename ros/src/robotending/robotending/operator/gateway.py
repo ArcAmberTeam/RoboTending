@@ -12,6 +12,7 @@ import time
 
 import rclpy
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
+from rclpy.task import Future as RosFuture
 from .controller import Operator
 
 
@@ -55,6 +56,13 @@ def main():
     last_client = time.monotonic()
     detached = False
 
+    def finish_call(call, future):
+        try:
+            reply = {"ok": True, "output": "", "data": call.result()}
+        except Exception as error:
+            reply = {"ok": False, "output": str(error)}
+        future.set_result(reply)
+
     def tick():
         nonlocal last_client, detached
         node.poll()
@@ -67,7 +75,11 @@ def main():
                 continue
             last_client, detached = time.monotonic(), False
             try:
-                reply = {"ok": True, "output": "", "data": node.execute(request)}
+                result = node.execute(request)
+                if isinstance(result, RosFuture):
+                    result.add_done_callback(lambda call, pending=future: finish_call(call, pending))
+                    continue
+                reply = {"ok": True, "output": "", "data": result}
             except Exception as error:
                 reply = {"ok": False, "output": str(error)}
             future.set_result(reply)

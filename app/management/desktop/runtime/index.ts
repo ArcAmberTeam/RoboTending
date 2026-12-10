@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import type { Action, ActionResult, ManagerAPI, OperatorRequest, OperatorState, StationStatus } from "../src/packages/contracts";
+import type { Action, ActionResult, ManagerAPI, OperatorRequest, OperatorReply, StationStatus } from "../src/packages/contracts";
 
 export function stationEnvironment(appPath: string, resources: string, installed = false): NodeJS.ProcessEnv {
   const environment = { ...process.env };
@@ -97,7 +97,7 @@ export class Backend implements ManagerAPI {
 
   status(): Promise<StationStatus> { return this.request("/v1/status"); }
   execute(action: Action): Promise<ActionResult> { return this.request(`/v1/actions/${action}`, "POST"); }
-  operator(request: OperatorRequest): Promise<OperatorState | { accepted: boolean }> {
+  operator(request: OperatorRequest): Promise<OperatorReply> {
     return this.request("/v1/operator", "POST", JSON.stringify(request));
   }
 }

@@ -24,6 +24,7 @@ install -Dm644 "$integration/robotending-manager.service" "$stage/usr/lib/system
 install -Dm644 "$integration/robotending-manager.desktop" "$stage/etc/xdg/autostart/robotending-manager.desktop"
 install -Dm644 "$integration/robotending-manager.desktop" "$stage/usr/share/applications/robotending-manager.desktop"
 install -Dm644 "$integration/60-robotending.conf" "$stage/usr/lib/systemd/sleep.conf.d/60-robotending.conf"
+install -Dm644 "$integration/70-robotending-can.rules" "$stage/usr/lib/udev/rules.d/70-robotending-can.rules"
 install -m755 "$integration/postinst" "$stage/DEBIAN/postinst"
 install -m755 "$integration/prerm" "$stage/DEBIAN/prerm"
 echo /etc/xdg/autostart/robotending-manager.desktop > "$stage/DEBIAN/conffiles"

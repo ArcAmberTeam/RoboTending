@@ -52,19 +52,24 @@ func New(station Station, token string) http.Handler {
 func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 	input, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
 	var request struct {
-		Action string `json:"action"`
+		Action    string `json:"action"`
+		Interface string `json:"interface"`
 	}
 	if err != nil || json.Unmarshal(input, &request) != nil {
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid operator request"})
 		return
 	}
 	switch request.Action {
-	case "state", "connect", "enable", "disable", "hold", "return_zero", "snapshot", "rviz_mode", "tag", "approach", "arm102", "zero", "undo", "target", "speed", "open_rviz", "detach":
+	case "state", "can_list", "can_select", "connect", "enable", "disable", "hold", "return_zero", "snapshot", "rviz_mode", "tag", "approach", "arm102", "zero", "undo", "target", "speed", "open_rviz", "detach":
 	default:
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Unsupported operator action"})
 		return
 	}
-	if request.Action != "state" && request.Action != "hold" && request.Action != "detach" {
+	if request.Action == "can_select" && (len(request.Interface) == 0 || len(request.Interface) > 512 || strings.ContainsAny(request.Interface, "\x00\r\n")) {
+		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid CAN interface"})
+		return
+	}
+	if request.Action != "state" && request.Action != "can_list" && request.Action != "hold" && request.Action != "detach" {
 		if !s.busy.CompareAndSwap(false, true) {
 			respond(w, http.StatusConflict, map[string]string{"error": "A station operation is already running"})
 			return
