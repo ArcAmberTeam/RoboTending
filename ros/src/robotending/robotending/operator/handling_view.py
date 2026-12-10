@@ -135,7 +135,7 @@ class HandlingView:
 
     async def center(self, required=(0, 2)):
         task, owner = self.task, self.owner
-        task.set_stage("centering", "对中 AprilTag 0 和 2" if len(required) == 2 else "对中 AprilTag 2")
+        task.set_stage("centering", "对中 AprilTag "+" 和 ".join(map(str, required)))
         start = task.motion.q()
         anchor = tcp(owner.snapshot_model, start)[0][:3, 3].copy()
         previous_error, stalled = math.inf, 0

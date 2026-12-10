@@ -22,7 +22,7 @@ from std_msgs.msg import Header
 from robotending.arm.contract import ARM, arm_description, joint_limits
 from robotending.approach.snapshot_approach import camera_model
 from robotending.operator.handling_geometry import grip_pose, inverse, tcp, downward_view
-from robotending.operator.handling_motion import pose_message
+from robotending.operator.handling_motion import pose_message, retime
 from robotending.operator.handling_scene import HandlingScene
 from robotending.operator.handling_view import TagView, center_pose
 from robotending_core.arm.robot_model import compose_transform
@@ -140,6 +140,17 @@ def test_cad_scene_attachment_and_complete_insertion(tmp_path):
         request.header.frame_id = "base_link"
         answer = result(cartesian.call_async(request))
         assert answer.fraction > .999 and answer.error_code.val == 1
+        # The new entry translates over the front wall before descending into
+        # the top-access pockets. Execute no hardware; validate one full path.
+        above = grip_pose(board, .06)
+        front = above.copy(); front[:3, 3] -= board[:3, 1]*.04
+        q = inverse(model, q, front, limits)
+        request.start_state = RobotState(is_diff=True, joint_state=state())
+        request.waypoints = [pose_message(front),pose_message(above),pose_message(grip_pose(board))]
+        answer = result(cartesian.call_async(request))
+        assert answer.fraction > .999 and answer.error_code.val == 1, ("continuous_entry",answer.fraction)
+        timed, duration = retime(answer.solution.joint_trajectory,q,limits,model,cartesian=True,speed_deg_s=4.)
+        assert .1 < duration < 85 and 2 < len(timed.points) < 2000
     finally:
         executor.shutdown()
         node.destroy_node()

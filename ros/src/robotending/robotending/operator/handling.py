@@ -24,6 +24,7 @@ from .handling_motion import HandlingMotion
 from .handling_scene import HandlingScene
 from .handling_view import HandlingView, TagsMissing
 from .handling_settings import HandlingSettings
+from .handling_entry import Entry
 
 
 KINDS = {"pickup_test": ("fixture", "fixture"), "collect": ("fixture", "output_tray"),
@@ -227,7 +228,7 @@ class Handling:
         self.loaded = False
         return {"accepted": True}
 
-    async def observe(self, *, pair=True, timeout=3):
+    async def observe(self, *, pair=True, tag_id=2, timeout=3):
         end, samples, previous_stamp = time.monotonic()+timeout, [], None
         last_error = "未检测到对应 AprilTag"
         decoded = False
@@ -240,8 +241,8 @@ class Handling:
             if stamp == previous_stamp: continue
             previous_stamp = stamp
             try:
-                if not self.view.seen((0, 2) if pair else (2,)):
-                    raise TagsMissing("等待完整的 AprilTag 0/2" if pair else "等待完整的 AprilTag 2")
+                if not self.view.seen((0, 2) if pair else (tag_id,)):
+                    raise TagsMissing("等待完整的 AprilTag 0/2" if pair else f"等待完整的 AprilTag {tag_id}")
                 decoded = True
                 observed_at = o.recent_stamp(frame.header.stamp)
                 history = [(t, q) for t, q in o.joint_history if time.monotonic()-.4 <= t]
@@ -253,16 +254,16 @@ class Handling:
                     relative, _, turns = board_observation(frame, o.focal)
                 else:
                     if self.tag_turns is None: raise ValueError("请先通过双 Tag 确认标记安装方向")
-                    rotation, position, _ = tag_observation(frame, TargetTag("25h9", 2), at, 40., o.focal)
+                    rotation, position, _ = tag_observation(frame, TargetTag("25h9", tag_id), at, 40., o.focal)
                     relative = np.eye(4); relative[:3, :3], relative[:3, 3] = rotation, position
-                    relative = relative@np.linalg.inv(tag_mount(2, self.tag_turns[2]))
+                    relative = relative@np.linalg.inv(tag_mount(tag_id, self.tag_turns[tag_id]))
                     turns = self.tag_turns
                 camera, basis, _, _ = o.snapshot_model.camera(joints)
                 base = np.eye(4); base[:3, :3], base[:3, 3] = basis, camera
                 board = base@relative
                 if board[2, 2] < .985:
                     angle = math.degrees(math.acos(float(np.clip(board[2, 2], -1, 1))))
-                    raise ValueError(f"底座姿态与水平桌面不一致（倾角 {angle:.1f}°），请检查相机标定")
+                    raise ValueError(f"基座坐标系中的底座倾角为 {angle:.1f}°（已补偿相机俯仰），请检查相机标定和 Tag 几何")
                 if samples and (np.linalg.norm(board[:3, 3]-samples[0][:3, 3]) > .003
                         or np.linalg.norm(cv2.Rodrigues(board[:3, :3]@samples[0][:3, :3].T)[0]) > math.radians(2)
                         or mounting != turns):
@@ -357,32 +358,6 @@ class Handling:
         approximate.confirm(board)
         return board
 
-    async def descend(self, board):
-        """Keep both Tags in view through bounded, collision-checked corrections.
-
-        Depth/orientation stay locked to the measured board; noisy PnP does not
-        drive Z. An edge correction resumes this run before the next descent.
-        """
-        aligned = board.copy()
-        for height in np.linspace(LIFT-.005, 0., 12):
-            observed = await self.observe(pair=True, timeout=1.5)
-            delta = observed[:3, 3]-board[:3, 3]
-            turn = np.linalg.norm(cv2.Rodrigues(observed[:3, :3]@board[:3, :3].T)[0])
-            if np.linalg.norm(delta[:2]) > .012 or abs(delta[2]) > .006 or turn > math.radians(3):
-                raise ValueError("夹持过程中 Tag 位置改变过大，已停止下降")
-            correction = observed[:2, 3]-aligned[:2, 3]
-            length = np.linalg.norm(correction)
-            if length > .0015: correction *= .0015/length
-            aligned[:2, 3] += correction
-            await self.scene.adjust(aligned)
-            self.set_stage("descending", "对准夹持槽并下降")
-            await self.view.approach(grip_pose(aligned, float(height)))
-        # Do not close if the last visual correction has not converged.
-        observed = await self.observe(pair=True, timeout=1.5)
-        if np.linalg.norm(observed[:2, 3]-aligned[:2, 3]) > .002:
-            raise ValueError("夹爪尚未对准夹持槽，已保持")
-        return aligned
-
     def destination_clear(self, board):
         frame, o = self.owner.vision.tags, self.owner
         if not o.vision.current(frame, age=.25): raise ValueError("目标底座图像已过期")
@@ -434,9 +409,15 @@ class Handling:
             if source_key == destination_key: destination = source.copy()
             self.set_stage("opening", "完全张开夹爪")
             await self.motion.grip(.057)
-            self.set_stage("approaching", "移动到夹持槽上方")
-            await self.view.approach(grip_pose(source, LIFT))
-            source = await self.descend(source)
+            await self.view.center((0,))
+            aligned = await self.observe(pair=False, tag_id=0)
+            delta = aligned[:3, 3]-source[:3, 3]
+            turn = np.linalg.norm(cv2.Rodrigues(aligned[:3, :3]@source[:3, :3].T)[0])
+            if np.linalg.norm(delta) > .006 or turn > math.radians(3):
+                raise ValueError("Tag 0 对准结果与双码位置不一致，已保持")
+            source = aligned
+            await self.scene.adjust(source)
+            source = await Entry(self, source).run()
             if source_key == destination_key: destination = source.copy()
             self.set_stage("gripping", "夹紧夹具")
             await self.scene.contacts(True)

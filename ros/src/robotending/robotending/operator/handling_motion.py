@@ -16,6 +16,7 @@ from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from .motion import ARM
 from .handling_geometry import inverse, tcp
 from .handling_settings import DEFAULT_SPEED_DEG_S, validate_speed
+from .handling_timing import smooth_path
 
 
 def pose_message(matrix):
@@ -36,8 +37,8 @@ def retime(trajectory, start, limits, model, *, cartesian=False, speed_deg_s=DEF
     if not 1 <= len(points) <= 1999 or np.max(np.abs(points[0]-start)) > .015:
         raise ValueError("轨迹起点与实机关节不一致")
     result = JointTrajectory(joint_names=list(ARM))
-    previous, elapsed = np.array(start), .1
-    result.points.append(JointTrajectoryPoint(positions=previous.tolist(), time_from_start=Duration(nanosec=100_000_000)))
+    previous = np.array(start)
+    path, intervals = [previous], []
     configured = validate_speed(speed_deg_s)
     speed = math.radians(configured * (.5 if cartesian else 1.))
     linear_speed = .005 * min(1., configured/DEFAULT_SPEED_DEG_S)
@@ -50,11 +51,18 @@ def retime(trajectory, start, limits, model, *, cartesian=False, speed_deg_s=DEF
         dt = max(.04, delta/speed)
         if cartesian:
             dt = max(dt, float(np.linalg.norm(tcp(model, point)[0][:3, 3]-tcp(model, previous)[0][:3, 3]))/linear_speed)
-        elapsed += dt
-        if elapsed > 85: raise ValueError("单段运动超过 85 秒，请调整工位")
-        result.points.append(JointTrajectoryPoint(positions=point.tolist(),
-            time_from_start=Duration(sec=int(elapsed), nanosec=int((elapsed % 1)*1e9))))
+        path.append(point)
+        intervals.append(dt)
         previous = point
+    if sum(intervals) > 84.9: raise ValueError("单段运动超过 85 秒，请调整工位")
+    samples = smooth_path(path, intervals, math.radians(min(6., configured))*(.5 if cartesian else 1.)) if intervals else [(0., previous)]
+    elapsed = samples[-1][0]+.1
+    if elapsed > 85: raise ValueError("单段运动超过 85 秒，请调整工位")
+    if len(samples) > 1999: raise ValueError("平滑轨迹采样超过驱动上限")
+    for at, point in samples:
+        at += .1
+        result.points.append(JointTrajectoryPoint(positions=point.tolist(),
+            time_from_start=Duration(sec=int(at), nanosec=int((at % 1)*1e9))))
     return result, elapsed
 
 
@@ -78,12 +86,12 @@ class HandlingMotion:
         return RobotState(is_diff=True, joint_state=JointState(name=names,
             position=[float(self.owner.joints[name]) for name in names]))
 
-    async def move(self, target, *, cartesian=False, base_only=False, interrupt=None):
+    async def move(self, target, *, cartesian=False, base_only=False, interrupt=None, via=()):
         task, owner = self.task, self.owner
         start = self.q()
         if cartesian:
             request = GetCartesianPath.Request(group_name="arm", link_name="gripper_tcp",
-                start_state=self.robot_state(), waypoints=[pose_message(target)],
+                start_state=self.robot_state(), waypoints=[pose_message(pose) for pose in (*via, target)],
                 max_step=.003, jump_threshold=2., avoid_collisions=True,
                 max_velocity_scaling_factor=.05, max_acceleration_scaling_factor=.05)
             request.header.frame_id = "base_link"

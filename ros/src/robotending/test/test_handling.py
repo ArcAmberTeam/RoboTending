@@ -102,7 +102,7 @@ def test_retime_rejects_jump_and_limits_then_enforces_physical_speed():
     trajectory = JointTrajectory(joint_names=list(ARM), points=[
         JointTrajectoryPoint(positions=[v, 0., 0., 0., 0., 0.]) for v in (0., .01, .02)])
     result, duration = retime(trajectory, np.zeros(6), limits, model, cartesian=True)
-    assert duration >= 4.1 and len(result.points) == 3
+    assert duration >= 4.1 and len(result.points) > 3
     trajectory.points[-1].positions[0] = .5
     with pytest.raises(ValueError): retime(trajectory, np.zeros(6), limits, model)
 
@@ -245,7 +245,15 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
             self.task.owner.joints["finger_left"] = opening/2 if opening > .05 else .020
     class View:
         def __init__(self, task): self.task = task
-        async def approach(self, target): await self.task.motion.move(target, cartesian=True)
+        async def center(self, required):
+            assert required == (0,)
+            calls.append(("center_tag0", None))
+    class Entry:
+        def __init__(self, task, board): self.task, self.board = task, board
+        async def run(self):
+            self.task.set_stage("inserting", "入槽")
+            await self.task.motion.move(grip_pose(self.board), cartesian=True)
+            return self.board.copy()
     class Scene:
         def __init__(self, task): pass
         def ready(self): return True
@@ -258,6 +266,7 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
     monkeypatch.setattr(implementation, "HandlingMotion", Motion)
     monkeypatch.setattr(implementation, "HandlingScene", Scene)
     monkeypatch.setattr(implementation, "HandlingView", View)
+    monkeypatch.setattr(implementation, "Entry", Entry)
     context = rclpy.context.Context(); context.init(domain_id=189)
     node = Node("handling_test", context=context)
     executor = SingleThreadedExecutor(context=context); executor.add_node(node)
@@ -291,7 +300,7 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
         executor.spin_until_future_complete(task.running,timeout_sec=5)
         assert task.running.done()
         stages=[stage for stage,_ in calls]
-        assert stages.index("located") < stages.index("grip") < stages.index("approaching")
+        assert stages.index("located") < stages.index("grip") < stages.index("center_tag0") < stages.index("inserting")
         assert next(value for stage,value in calls if stage=="grip") == .057
         assert configured["reads"] == 1 and task.speed_deg_s == 6.5
         if contact:

@@ -75,19 +75,24 @@ The 14 mm locating peg must be cleared before horizontal motion.
    CAD pose reports its localization error; it does not resume blind searching.
    A missing Tag after the bounded search or an unreachable/colliding path stops
    the task.
-3. Fully open to 57 mm and require a reached result with measured opening ≥56.5 mm
-   before approaching above the slots and descending in 5 mm segments.
-   Both Tags remain monitored until gripping. Each approach step is at most
-   5 mm and 2°; crossing the 10% image-edge margin cancels only that trajectory.
-   The same run immediately turns toward the pair, checks collision-free motion,
-   and continues approaching after centering (5% center tolerance, ≥12% margin).
-   If a Tag has already disappeared, reverse only the last bounded step before
-   reacquiring; stale camera feedback prohibits this recovery. Corrections have
-   finite motion/progress bounds, and a final pose that cannot keep both Tags
-   visible fails explicitly instead of closing blindly.
-   Live XY corrections are limited to 1.5 mm per segment and 12 mm total;
-   inconsistent depth/orientation or unavailable vision stops descent. The final
-   alignment must converge within 2 mm before closing.
+3. Fully open to 57 mm and require a reached result with measured opening ≥56.5 mm.
+   Center Tag 0, then reacquire its board pose using the mounting direction
+   established by the pair. It must agree with the pair within 6 mm and 3°.
+   The grasp lifts the entire Tag 0 cassette (black housing and white jaws).
+   Its 98 mm housing cannot fit inside the 57 mm gripper: use the 40 mm top-access
+   pockets. Move to 40 mm in front of the pocket center at 60 mm above the grasp,
+   translate horizontally over the pockets, then insert downward. The closed
+   front wall is never treated as an entrance.
+   MoveIt checks the whole entry with 3 mm interpolation, executed as one action
+   rather than stopping/restarting every 5 mm. The total entry travel is ≤250 mm.
+   During that action, new camera frames are matched to joint feedback within
+   80 ms. Visible marker corners must agree with the frozen CAD pose within
+   20 px RMS. Early loss of a marker predicted to be readable stops the action.
+   Close-range clipping, grazing angles and back-facing markers may make both
+   Tags disappear along this known path; this no longer restarts searching.
+   Stale/invalid images still stop immediately. Losing both Tags is not a grasp
+   trigger. Closing requires the measured tool within 1 mm / 0.8° of the target,
+   a still-open gripper, and two fresh verified frames after arrival.
 4. Close with a bounded 0.2 Nm motor torque; confirm sustained contact and a
    measured 37–43 mm opening. An empty close is a failure, never a successful pick.
 5. Attach the cassette collision mesh, lift 60 mm to unseat the locating peg,
@@ -105,8 +110,11 @@ finger/fixture contact while gripping and fixture/base mating contact are
 allowed. Arm/gripper body collisions remain prohibited. Go persists the requested joint speed (1–10°/s, default 4°/s) in local MySQL
 `handling_settings`. ROS reads and validates it before any motion on every run;
 unavailable or invalid database data aborts startup. It freezes that value for
-the entire run. Gross paths use the saved speed; fine Cartesian paths use half
-that value. Translation remains ≤5 mm/s and scales down for settings below 4°/s. These are planned
+the entire run. Gross paths use the saved speed ceiling; fine Cartesian paths use half
+that value. Local acceleration and braking ramps ease starts and stops and slow down at
+sharp bends. Every original collision-checked joint segment is retained.
+Time stretching bounds 20 Hz command speed changes (at most 6°/s² for gross
+motion, half for fine motion, reduced for slower settings). Translation remains ≤5 mm/s and scales down for settings below 4°/s. These are planned
 limits; the physical driver retains its feedback, following-error and thermal
 checks. The gripper's runtime MIT controller bounds torque, slew and duration,
 without storing motor parameters or changing zero offsets.
@@ -118,7 +126,10 @@ fully open the gripper, and disable the arm. Then an explicit socket
 `{"action":"cycle_reset"}` clears the record; it sends no motion. The next
 scene setup removes only this feature's stale attachment.
 
-Camera mounting remains the station estimate. Dual-tag fitting verifies the
+The horizontal-table check is evaluated in `base_link` after compensating the
+current arm pose and camera mounting. Camera pitch alone must not tilt the
+recovered table; a >~9.9° residual still blocks grasping rather than flattening
+an inconsistent pose. Camera mounting remains the station estimate. Dual-tag fitting verifies the
 CAD relationship and repeatability, not independent hand-eye accuracy. A clear
 workcell and supervised first run are necessary: monocular YOLO rectangles do
 not provide 3D obstacle geometry, and these CAD collision objects do not model

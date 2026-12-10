@@ -45,8 +45,15 @@ def test_saved_speed_controls_trajectory_duration(speed,fine):
     trajectory=JointTrajectory(joint_names=list(ARM),points=[
         JointTrajectoryPoint(positions=[v,0.,0.,0.,0.,0.]) for v in (0.,.05,.1)])
     timed,duration=retime(trajectory,np.zeros(6),[(-1.,1.)]*6,model,cartesian=fine,speed_deg_s=speed)
-    assert duration==pytest.approx(.1+.1/math.radians(speed*(.5 if fine else 1.)))
-    assert len(timed.points)==3
+    assert duration > .1+.1/math.radians(speed*(.5 if fine else 1.))
+    positions=np.array([p.positions for p in timed.points])
+    times=np.array([p.time_from_start.sec+p.time_from_start.nanosec/1e9 for p in timed.points])
+    velocities=np.diff(positions,axis=0)/np.diff(times)[:,None]
+    limit=math.radians(speed*(.5 if fine else 1.))
+    assert np.max(np.abs(velocities)) <= limit+1e-6
+    assert abs(velocities[0,0]) < limit*.05 and abs(velocities[-1,0]) < limit*.05
+    assert np.all(np.diff(positions[:,0])>=-1e-12)
+    np.testing.assert_allclose(positions[-1],[.1,0,0,0,0,0])
 
 
 @pytest.mark.parametrize("opening,reached,success",[(.057,True,True),(.055,True,False),(.057,False,False)])
