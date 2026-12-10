@@ -15,10 +15,11 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 from std_srvs.srv import SetBool
 from robotending.vision import camera_frame_id
+from .camera_view import CameraViews
 
 
 class VisionClient:
-    def __init__(self, owner, *, domain_id=42):
+    def __init__(self, owner, *, domain_id=42, view_estimate=None, views=None):
         self.context = Context()
         self.context.init(args=[], domain_id=domain_id)
         self.node = Node("rebotarm_operator_vision", context=self.context)
@@ -35,6 +36,7 @@ class VisionClient:
         self.pending = {}
         self.selected, self.source, self.selected_at = "", "", 0
         self.configuration = None
+        self.views = views if views is not None else CameraViews(view_estimate)
         self.frames = {}
         self.tags = self.objects = None
         self.yolo = {"enabled": False, "ready": False, "error": "YOLO 未连接", "model": ""}
@@ -103,7 +105,16 @@ class VisionClient:
         tags = self.tags if self.current(self.tags) else None
         objects = self.objects if self.current(self.objects) else None
         online = bool(self.node.count_publishers("/rebotarm/yolo/status"))
-        return {"selected": self.selected, "streaming": self.image() is not None,
+        streaming = self.image() is not None
+        configuration = self.configuration
+        view = None
+        if (streaming and configuration is not None
+                and camera_frame_id(self.selected, configuration.resolution.width, configuration.resolution.height) == self.source):
+            try:
+                view = self.views.get(configuration)
+            except (OSError, ValueError, TypeError):
+                pass  # A broken display preference must not suppress joint/vision state.
+        return {"selected": self.selected, "streaming": streaming, "view": view,
             "family": tags.family if tags else "", "tagIds": sorted({tag.id for tag in tags.detections if tag.id in (0, 2)}) if tags and tags.frame_valid else [],
             "yolo": {**self.yolo, "ready": online and bool(self.yolo.get("ready")),
                      "detecting": objects is not None,
@@ -122,6 +133,13 @@ class VisionClient:
     def request(self, request):
         action = request["action"]
         if action == "vision_state": return self.state()
+        if action == "camera_view_set":
+            configuration = self.configuration
+            if (configuration is None or request.get("camera") != self.selected
+                    or request.get("resolution") != configuration.resolution.id):
+                raise ValueError("摄像头或分辨率已改变，请重新打开设置")
+            view = self.views.save(configuration, request.get("horizontalFovDeg"))
+            return {"accepted": True, "view": view}
         client = self.clients[action]
         if not client.service_is_ready(): raise ValueError("视觉服务未连接")
         if action == "camera_resolutions":

@@ -19,6 +19,7 @@ chmod 4755 "$stage/opt/robotending-manager/chrome-sandbox"
 integration=deploy/develop/desktop
 install -Dm755 "$integration/launch" "$stage/usr/bin/robotending-manager"
 install -Dm755 "$integration/configure-display" "$stage/usr/lib/robotending-manager/configure-display"
+install -Dm755 "$integration/configure-database" "$stage/usr/lib/robotending-manager/configure-database"
 install -Dm755 "$integration/session-control" "$stage/usr/lib/robotending-manager/session-control"
 install -Dm644 "$integration/robotending-manager.service" "$stage/usr/lib/systemd/user/robotending-manager.service"
 install -Dm644 "$integration/robotending-manager.desktop" "$stage/etc/xdg/autostart/robotending-manager.desktop"
@@ -38,7 +39,7 @@ printf '%s\n' libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t6
     libc6 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libexpat1 libgbm1 libglib2.0-0t64 \
     libgtk-3-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
     libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 systemd libpam-systemd \
-    dbus-user-session libglib2.0-bin dconf-gsettings-backend util-linux python3 >> "$stage/depends"
+    dbus-user-session libglib2.0-bin dconf-gsettings-backend util-linux python3 mysql-server python3-pymysql >> "$stage/depends"
 while IFS= read -r key; do
     resolved=$(rosdep resolve --rosdistro jazzy "$key")
     [[ ${resolved%%$'\n'*} == '#apt' ]] || { echo "Expected an APT dependency for $key" >&2; exit 1; }
