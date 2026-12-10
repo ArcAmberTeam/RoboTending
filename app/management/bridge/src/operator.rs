@@ -20,6 +20,8 @@ pub(super) fn request() -> Result<Reply, String> {
     let action = value.get("action").and_then(|v| v.as_str()).unwrap_or("");
     if ![
         "state",
+        "can_list",
+        "can_select",
         "enable",
         "disable",
         "hold",

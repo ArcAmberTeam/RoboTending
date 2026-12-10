@@ -1,0 +1,5 @@
+---
+CanInterface[] interfaces
+string selected_id
+bool can_select
+string message

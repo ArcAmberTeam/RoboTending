@@ -8,6 +8,9 @@ find_package(geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
+  "msg/CanInterface.msg"
+  "srv/ListCanInterfaces.srv"
+  "srv/SelectCanInterface.srv"
   "msg/JointMitCmd.msg"
   "msg/JointPosVelCmd.msg"
   "msg/JointMotorState.msg"

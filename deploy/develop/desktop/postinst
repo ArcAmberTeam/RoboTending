@@ -1,5 +1,9 @@
 #!/bin/sh
 set -eu
 if [ "$1" = configure ]; then
+    if command -v udevadm >/dev/null 2>&1 && [ -d /run/udev ]; then
+        udevadm control --reload-rules
+        udevadm trigger --action=change --subsystem-match=tty --property-match=ID_VENDOR_ID=2e88 --property-match=ID_MODEL_ID=4603
+    fi
     /usr/lib/robotending-manager/session-control start
 fi

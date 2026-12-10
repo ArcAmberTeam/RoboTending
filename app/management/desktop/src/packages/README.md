@@ -27,7 +27,7 @@ Run `npm run lint:boundaries` to enforce entry points, layering and cycles.
 floating panel. It shares the private `ui/lib/glass.css` material with the public
 `ui/card.tsx` component; sidebar layout lives in private `ui/lib/sidebar.css`.
 Navigation state remains owned by `management`. The operator screen places two
-square viewports above a full-width Card with the power switch on the left.
+16:10 viewports above a full-width Card with the power switch on the left.
 `ui/switch.tsx` owns the accessible controlled switch, and `ui/notice-dialog.tsx`
 owns modal error presentation. The operator owns notice queuing and confirmed
 motor state. On mount, the operator sends one `connect` request through
@@ -38,6 +38,10 @@ joint feedback without changing motor power. Enable/disable use the same injecte
 API entry point. Go serializes preparation and power commands, waits for fresh feedback, and
 returns confirmed state; disabling never starts station services. Rust owns the
 selected workspace's `real-connect` launcher and the existing ROS socket protocol.
+The operator's private CAN connection component reads and selects through the
+same injected API. Contracts own the serializable inventory. ROS owns device
+enumeration, selection persistence and switching guards; Go serializes selection
+with other station changes. The renderer never inspects local devices.
 `ui/typography.css` registers the locally bundled Cinzel Decorative wordmark
 font and LXGW WenKai TC sidebar fonts through a shared public CSS entry.
 The rest of the UI uses the system Chinese sans-serif font stack.

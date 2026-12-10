@@ -23,11 +23,13 @@ from robotending_core.vision.tag_families import TAG_FAMILY_MAX_IDS
 from robotending_core.vision.target_tag import TARGET_EDIT_MODES, TargetTag, load_target
 from .motion import (ACTIVE, AMBER, ARM, ARM102_PHASES, CYAN, DETOUR_REASONS,
                      FEEDBACK_REASONS, MODES, MUTED, PHASES, RED, TRACKING, Monitor, tag_observation)
+from .can_client import CanClient
 
 
 class Operator(Monitor):
     def __init__(self):
         super().__init__()
+        self.can = CanClient(self)
         self.share = Path(get_package_share_directory("robotending"))
         config = yaml.safe_load((self.share / "config/real-tag-params.yaml").read_text())["/**"]["ros__parameters"]
         description = arm_description()
@@ -202,6 +204,8 @@ class Operator(Monitor):
 
     def execute(self, request):
         action = request.get("action")
+        if action in {"can_list", "can_select"}:
+            return self.can.request(request)
         if action == "state":
             return self.state()
         if action == "detach":
