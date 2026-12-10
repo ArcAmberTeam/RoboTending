@@ -13,10 +13,11 @@ import (
 )
 
 type handlingStation struct {
-	mu              sync.Mutex
-	commands        []string
-	canceled        bool
-	launch, release chan struct{}
+	mu                sync.Mutex
+	commands          []string
+	canceled          bool
+	launch, release   chan struct{}
+	prepare, prepared chan struct{}
 }
 
 func (s *handlingStation) Run(_ context.Context, command string) (bridge.Reply, error) {
@@ -31,6 +32,10 @@ func (s *handlingStation) Run(_ context.Context, command string) (bridge.Reply, 
 func (s *handlingStation) Control(_ context.Context, input []byte) (bridge.Reply, error) {
 	var request map[string]string
 	_ = json.Unmarshal(input, &request)
+	if request["action"] == "cycle_prepare" && s.prepare != nil {
+		close(s.prepare)
+		<-s.prepared
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.commands = append(s.commands, request["action"])
@@ -64,7 +69,7 @@ func TestHandlingStopBypassesLauncherLockAndInvalidatesLateStart(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 	close(station.release)
-	if w := <-done; w.Code != 422 {
+	if w := <-done; w.Code != 502 {
 		t.Fatalf("late start accepted: %d %s", w.Code, w.Body.String())
 	}
 	station.mu.Lock()
@@ -76,6 +81,35 @@ func TestHandlingStopBypassesLauncherLockAndInvalidatesLateStart(t *testing.T) {
 	}
 	if station.commands[0] != "cycle_prepare" || station.commands[1] != "handling" {
 		t.Fatalf("unexpected startup order: %v", station.commands)
+	}
+}
+
+func TestStopBeforeROSReservationReplyNeverLaunchesPlanner(t *testing.T) {
+	station := &handlingStation{prepare: make(chan struct{}), prepared: make(chan struct{})}
+	handler := api.New(station, "secret")
+	request := func(action string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/v1/operator", strings.NewReader(`{"action":"`+action+`"}`))
+		r.Header.Set("Authorization", "Bearer secret")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- request("pickup_test") }()
+	<-station.prepare
+	if w := request("cycle_stop"); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	close(station.prepared)
+	if w := <-done; w.Code != 502 {
+		t.Fatal("canceled preparation continued")
+	}
+	station.mu.Lock()
+	defer station.mu.Unlock()
+	for _, command := range station.commands {
+		if command == "handling" || command == "cycle_begin" {
+			t.Fatal("late reservation started motion")
+		}
 	}
 }
 

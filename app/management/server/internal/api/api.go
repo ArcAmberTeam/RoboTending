@@ -21,9 +21,10 @@ type Station interface {
 }
 
 type server struct {
-	station Station
-	token   string
-	busy    atomic.Bool
+	station       Station
+	token         string
+	busy          atomic.Bool
+	handlingEpoch atomic.Uint64
 }
 
 type component struct {
@@ -121,6 +122,9 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
+	if request.Action == "cycle_stop" || request.Action == "hold" || request.Action == "detach" {
+		s.handlingEpoch.Add(1)
+	}
 	var reply bridge.Reply
 	if request.Action == "pickup_test" || request.Action == "collect" || request.Action == "feed" {
 		reply, err = s.startHandling(ctx, request.Action)

@@ -12,6 +12,7 @@ import (
 // Reserve before launching MoveIt; a late response cannot restart a canceled
 // run. Preparing this service never enables motors or sends a trajectory.
 func (s *server) startHandling(ctx context.Context, kind string) (bridge.Reply, error) {
+	epoch := s.handlingEpoch.Load()
 	request, _ := json.Marshal(map[string]string{"action": "cycle_prepare", "kind": kind})
 	reply, err := s.station.Control(ctx, request)
 	if err != nil || !reply.OK {
@@ -33,6 +34,9 @@ func (s *server) startHandling(ctx context.Context, kind string) (bridge.Reply, 
 		input, _ := json.Marshal(map[string]string{"action": "cycle_stop", "runId": reservation.RunID})
 		_, _ = s.station.Control(cleanup, input)
 	}()
+	if epoch != s.handlingEpoch.Load() {
+		return bridge.Reply{}, fmt.Errorf("取放准备已取消")
+	}
 	reply, err = s.station.Run(ctx, "handling")
 	if err != nil {
 		return reply, fmt.Errorf("启动取放规划服务失败：%w", err)
@@ -42,6 +46,9 @@ func (s *server) startHandling(ctx context.Context, kind string) (bridge.Reply, 
 	}
 	if err = ctx.Err(); err != nil {
 		return bridge.Reply{}, err
+	}
+	if epoch != s.handlingEpoch.Load() {
+		return bridge.Reply{}, fmt.Errorf("取放准备已取消")
 	}
 	request, _ = json.Marshal(map[string]string{"action": "cycle_begin", "runId": reservation.RunID})
 	reply, err = s.station.Control(ctx, request)

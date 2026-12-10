@@ -9,6 +9,7 @@ export function HandlingControls({ api, state, locations, locked, onError }: {
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
   const pending = useRef(false);
+  const canceled = useRef(false);
   const reported = useRef("");
   const task = state?.handling;
   useEffect(() => {
@@ -18,12 +19,14 @@ export function HandlingControls({ api, state, locations, locked, onError }: {
   }, [task, onError]);
   const start = async (action: "pickup_test" | "collect" | "feed") => {
     if (pending.current) return;
+    canceled.current = false;
     pending.current = true; setStarting(true);
     try { await api.operator({ action }); }
-    catch (cause) { onError(action === "pickup_test" ? "取料测试未启动" : action === "feed" ? "上料未启动" : "收料未启动", cause instanceof Error ? cause.message : String(cause)); }
+    catch (cause) { if (!canceled.current) onError(action === "pickup_test" ? "取料测试未启动" : action === "feed" ? "上料未启动" : "收料未启动", cause instanceof Error ? cause.message : String(cause)); }
     finally { pending.current = false; setStarting(false); }
   };
   const stop = async () => {
+    canceled.current = true;
     setStopping(true);
     try { await api.operator({ action: "cycle_stop" }); }
     catch (cause) { onError("停止未确认", cause instanceof Error ? cause.message : String(cause)); }
