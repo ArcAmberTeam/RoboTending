@@ -90,6 +90,10 @@ class Operator(Monitor):
         key = (id(message), message.header.frame_id, message.header.stamp.sec, message.header.stamp.nanosec)
         if self.preview_key == key:
             return self.preview
+        if getattr(message, "format", "") == "jpeg":
+            self.preview = "data:image/jpeg;base64," + base64.b64encode(bytes(message.data)).decode("ascii")
+            self.preview_key = key
+            return self.preview
         channels = {"bgr8": 3, "rgb8": 3, "mono8": 1}.get(message.encoding)
         if not channels or min(message.width, message.height, message.step) <= 0:
             return None
@@ -155,7 +159,7 @@ class Operator(Monitor):
             phase, phase_color = self.drive_notice, RED if self.mode == "fault" else AMBER
         return phase, phase_color
 
-    def state(self):
+    def state(self, include_image=True):
         now = time.monotonic()
         target = load_target(self.default_target)
         if target != self.target:
@@ -186,7 +190,7 @@ class Operator(Monitor):
             "mode": self.mode, "modeLabel": MODES.get(self.mode, "等待驱动连接"),
             "phase": phase, "phaseColor": phase_color, "notice": self.notice, "noticeColor": self.notice_color,
             "busy": busy, "allowed": allowed, "feedback": feedback,
-            "moveit": self.collision.service_is_ready(), "image": self.camera(now),
+            "moveit": self.collision.service_is_ready(), "image": self.camera(now) if include_image else None,
             "vision": self.vision.state(),
             "joints": [math.degrees(self.joints[name]) if feedback else None for name in ARM],
             "target": {"family": target.family, "id": target.target_id}, "detection": detection,
@@ -209,12 +213,17 @@ class Operator(Monitor):
 
     def execute(self, request):
         action = request.get("action")
-        if action in {"camera_list", "camera_select", "vision_state", "yolo_enable"}:
+        if action in {"camera_list", "camera_select", "camera_resolutions", "camera_resolution", "vision_state", "yolo_enable"}:
             return self.vision.request(request)
         if action in {"can_list", "can_select"}:
             return self.can.request(request)
+        if action == "camera_frame":
+            image = self.camera(time.monotonic())
+            key = self.preview_key if image else None
+            return {"image": image, "frameId": ":".join(map(str, key)) if key else ""}
         if action == "state":
-            return self.state()
+            if type(request.get("includeImage", True)) is not bool: raise ValueError("includeImage 必须为布尔值")
+            return self.state(include_image=request.get("includeImage", True))
         if action == "detach":
             if (self.planned_motion is not None or self.snapshot_job is not None or self.approach_check is not None
                     or (self.command and self.command.next_command and self.command.next_command[0] in {"return_zero", "snapshot_motion"})):

@@ -72,6 +72,9 @@ fn can_actions_use_the_same_ros_socket_and_preserve_selection() {
         "can_select",
         "camera_list",
         "camera_select",
+        "camera_resolutions",
+        "camera_resolution",
+        "camera_frame",
         "vision_state",
         "yolo_enable",
     ]
@@ -80,7 +83,7 @@ fn can_actions_use_the_same_ros_socket_and_preserve_selection() {
     {
         let path = std::env::temp_dir().join(format!("rt-can-{}-{index}.sock", std::process::id()));
         let listener = UnixListener::bind(&path).unwrap();
-        let request = serde_json::json!({"action": action, "interface": "socketcan:can0", "camera": "/dev/video0", "enabled": true});
+        let request = serde_json::json!({"action": action, "interface": "socketcan:can0", "camera": "/dev/video0", "enabled": true, "resolution": "720p"});
         let expected = request.clone();
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();

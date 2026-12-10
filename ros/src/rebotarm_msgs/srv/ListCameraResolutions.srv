@@ -1,0 +1,5 @@
+---
+rebotarm_msgs/CameraResolution[] resolutions
+rebotarm_msgs/CameraConfiguration configuration
+bool can_select
+string message

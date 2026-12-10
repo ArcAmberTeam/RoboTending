@@ -1,0 +1,6 @@
+string camera_id
+string id
+---
+bool success
+string message
+rebotarm_msgs/CameraConfiguration configuration

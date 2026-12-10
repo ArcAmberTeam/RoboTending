@@ -68,8 +68,8 @@ func TestCANSelectionSerializesWithPowerWhileInventoryRemainsReadable(t *testing
 	}()
 	<-started
 	defer func() { close(release); <-done }()
-	for _, action := range []string{"enable", "connect", "disable", "can_select", "camera_select", "vision_connect", "yolo_enable"} {
-		w := request(`{"action":"` + action + `","interface":"socketcan:can1","camera":"/dev/video0","enabled":true}`)
+	for _, action := range []string{"enable", "connect", "disable", "can_select", "camera_select", "camera_resolution", "vision_connect", "yolo_enable"} {
+		w := request(`{"action":"` + action + `","interface":"socketcan:can1","camera":"/dev/video0","resolution":"720p","enabled":true}`)
 		if w.Code != http.StatusConflict {
 			t.Fatalf("concurrent %s was not rejected: %d", action, w.Code)
 		}

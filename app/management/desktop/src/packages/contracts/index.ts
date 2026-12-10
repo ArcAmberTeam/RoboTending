@@ -39,7 +39,10 @@ export interface CanBusState {
   canSelect: boolean;
   message: string;
 }
-export interface CameraState {
+export interface CameraResolution { id: string; width: number; height: number; inference_size: number }
+export interface CameraFrame { image: string | null; frameId: string }
+export interface CameraResolutionState { resolutions: CameraResolution[]; selected: string; resolution: string; canSelect: boolean; message: string }
+export interface CameraState extends CameraResolutionState {
   cameras: { id: string; name: string; endpoint: string; available: boolean; reason: string }[];
   selected: string;
   canSelect: boolean;
@@ -54,8 +57,8 @@ export interface VisionState {
   yolo: { model: string; enabled: boolean; ready: boolean; detecting: boolean; error: string };
   objects: { class_id: number; label: string; confidence: number; x: number; y: number; width: number; height: number }[];
 }
-export type OperatorReply = OperatorState | CanBusState | CameraState | VisionState | { accepted: boolean; selected?: string };
-export type OperatorAction = "state" | "can_list" | "can_select" | "camera_list" | "camera_select" | "vision_connect" | "vision_state" | "yolo_enable" | "connect" | "enable" | "disable" | "hold" | "return_zero" | "snapshot" | "rviz_mode" | "tag" | "approach" | "arm102" | "zero" | "undo" | "target" | "speed" | "open_rviz" | "detach";
+export type OperatorReply = OperatorState | CanBusState | CameraState | CameraResolutionState | CameraFrame | VisionState | { accepted: boolean; selected?: string; resolution?: string };
+export type OperatorAction = "state" | "can_list" | "can_select" | "camera_list" | "camera_select" | "camera_resolutions" | "camera_resolution" | "camera_frame" | "vision_connect" | "vision_state" | "yolo_enable" | "connect" | "enable" | "disable" | "hold" | "return_zero" | "snapshot" | "rviz_mode" | "tag" | "approach" | "arm102" | "zero" | "undo" | "target" | "speed" | "open_rviz" | "detach";
 export interface OperatorRequest {
   action: OperatorAction;
   size?: number;
@@ -67,6 +70,8 @@ export interface OperatorRequest {
   joint?: string;
   interface?: string;
   camera?: string;
+  resolution?: string;
+  includeImage?: boolean;
   enabled?: boolean;
 }
 export interface OperatorState {

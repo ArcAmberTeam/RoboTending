@@ -9,9 +9,9 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, DurabilityPolicy, qos_profile_sensor_data
 from rclpy.task import Future
 from rebotarm_apriltag_msgs.msg import AprilTagFrame
-from rebotarm_msgs.msg import ObjectDetectionFrame
-from rebotarm_msgs.srv import ListCameras, SelectCamera
-from sensor_msgs.msg import Image
+from rebotarm_msgs.msg import ObjectDetectionFrame, CameraConfiguration
+from rebotarm_msgs.srv import ListCameras, SelectCamera, ListCameraResolutions, SetCameraResolution
+from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 from std_srvs.srv import SetBool
 from robotending.vision import camera_frame_id
@@ -28,18 +28,22 @@ class VisionClient:
         self.clients = {
             "camera_list": self.node.create_client(ListCameras, "/rebotarm/camera/list"),
             "camera_select": self.node.create_client(SelectCamera, "/rebotarm/camera/select"),
+            "camera_resolutions": self.node.create_client(ListCameraResolutions, "/rebotarm/camera/resolutions"),
+            "camera_resolution": self.node.create_client(SetCameraResolution, "/rebotarm/camera/resolution"),
             "yolo_enable": self.node.create_client(SetBool, "/rebotarm/yolo/enable"),
         }
         self.pending = {}
         self.selected, self.source, self.selected_at = "", "", 0
+        self.configuration = None
         self.frames = {}
         self.tags = self.objects = None
         self.yolo = {"enabled": False, "ready": False, "error": "YOLO 未连接", "model": ""}
         retained = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.node.create_subscription(String, "/rebotarm/camera/selected", self.on_selection, retained)
+        self.node.create_subscription(CameraConfiguration, "/rebotarm/camera/configuration", self.on_configuration, retained)
         self.node.create_subscription(String, "/rebotarm/yolo/status", self.on_status, retained)
-        for name, topic in (("camera", "/rebotarm/apriltag/image"), ("yolo", "/rebotarm/yolo/image")):
-            self.node.create_subscription(Image, topic, lambda msg, key=name: self.on_image(key, msg), qos_profile_sensor_data)
+        for name, topic in (("camera", "/rebotarm/apriltag/image/compressed"), ("yolo", "/rebotarm/yolo/image/compressed")):
+            self.node.create_subscription(CompressedImage, topic, lambda msg, key=name: self.on_image(key, msg), qos_profile_sensor_data)
         self.node.create_subscription(AprilTagFrame, "/rebotarm/apriltag/detections", self.on_tags, qos_profile_sensor_data)
         self.node.create_subscription(ObjectDetectionFrame, "/rebotarm/yolo/detections", self.on_objects, qos_profile_sensor_data)
 
@@ -54,10 +58,24 @@ class VisionClient:
                 and -.05 <= (self.node.get_clock().now().nanoseconds - stamp) / 1e9 <= age)
 
     def on_selection(self, message):
+        if self.configuration is not None and message.data == self.configuration.camera_id: return
+        self.configuration = None
         self.selected, self.source = message.data, camera_frame_id(message.data)
         self.selected_at = self.node.get_clock().now().nanoseconds
         self.frames.clear()
         self.tags = self.objects = None
+
+    def on_configuration(self, message):
+        if self.configuration is not None and self.stamp(message.header) < self.selected_at: return
+        self.configuration = message
+        self.selected, self.source = message.camera_id, message.header.frame_id
+        self.selected_at = self.stamp(message.header)
+        self.frames.clear()
+        self.tags = self.objects = None
+
+    @staticmethod
+    def resolution(item):
+        return {key: getattr(item, key) for key in ("id", "width", "height", "inference_size")}
 
     def on_status(self, message):
         try:
@@ -106,13 +124,19 @@ class VisionClient:
         if action == "vision_state": return self.state()
         client = self.clients[action]
         if not client.service_is_ready(): raise ValueError("视觉服务未连接")
-        if action == "camera_list":
+        if action == "camera_resolutions":
+            message = ListCameraResolutions.Request()
+        elif action == "camera_list":
             message = ListCameras.Request()
-        elif action == "camera_select":
+        elif action in {"camera_select", "camera_resolution"}:
             identifier = request.get("camera")
             if not isinstance(identifier, str) or not 0 < len(identifier) <= 512 or any(c in identifier for c in "\0\r\n"):
                 raise ValueError("请选择有效摄像头")
-            message = SelectCamera.Request(id=identifier)
+            if action == "camera_resolution":
+                if request.get("resolution") not in {"480p", "720p", "1080p"}: raise ValueError("无效分辨率")
+                message = SetCameraResolution.Request(camera_id=identifier, id=request["resolution"])
+            else:
+                message = SelectCamera.Request(id=identifier)
         else:
             if type(request.get("enabled")) is not bool: raise ValueError("enabled 必须为布尔值")
             message = SetBool.Request(data=request["enabled"])
@@ -122,16 +146,26 @@ class VisionClient:
             if self.pending.pop(call, None) is None: return
             try:
                 response = call.result()
-                if action == "camera_list":
+                if action == "camera_resolutions":
+                    data = {"resolutions": [self.resolution(item) for item in response.resolutions],
+                            "selected": response.configuration.camera_id,
+                            "resolution": response.configuration.resolution.id,
+                            "canSelect": response.can_select, "message": response.message}
+                elif action == "camera_list":
                     data = {"cameras": [{key: getattr(item, key) for key in ("id", "name", "endpoint", "available", "reason")}
                                         for item in response.cameras], "selected": response.selected_id,
-                            "canSelect": response.can_select, "streaming": response.streaming, "message": response.message}
+                            "canSelect": response.can_select, "streaming": response.streaming, "message": response.message,
+                            "resolutions": [self.resolution(item) for item in response.resolutions],
+                            "resolution": response.configuration.resolution.id}
                 else:
                     if not response.success: raise ValueError(response.message)
                     data = {"accepted": True}
                     if action == "camera_select":
                         data["selected"] = response.selected_id
                         self.on_selection(String(data=response.selected_id))
+                    elif action == "camera_resolution":
+                        self.on_configuration(response.configuration)
+                        data.update(selected=response.configuration.camera_id, resolution=response.configuration.resolution.id)
                     else:
                         self.frames.pop("yolo", None)
                         self.objects = None

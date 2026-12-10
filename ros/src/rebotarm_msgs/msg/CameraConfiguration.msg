@@ -1,0 +1,3 @@
+std_msgs/Header header
+string camera_id
+rebotarm_msgs/CameraResolution resolution
