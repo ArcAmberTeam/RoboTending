@@ -49,7 +49,10 @@ jobs:
     name: ROS Jazzy regression
     needs: management
     runs-on: ubuntu-24.04
-    container: ros:jazzy-ros-base
+    container:
+      image: ros:jazzy-ros-base
+      # Reap the temporary mysqld spawned by the Debian installation scripts.
+      options: --init
     permissions:
       contents: read
     defaults:
