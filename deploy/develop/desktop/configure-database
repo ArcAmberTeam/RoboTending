@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Called as root, once per local operator. Never changes an existing DB account.
+set -euo pipefail
+operator_user=${1:?Expected the local operator account}
+[[ $(id -u) == 0 && $operator_user =~ ^[a-z_][a-z0-9_-]*$ ]]
+operator_uid=$(id -u "$operator_user")
+[[ $operator_uid -gt 0 ]]
+database_user="rt_station_$operator_uid"
+systemctl start mysql
+mysql --protocol=socket <<SQL
+CREATE DATABASE IF NOT EXISTS robotending CHARACTER SET utf8mb4;
+CREATE TABLE IF NOT EXISTS robotending.calibration_locations (
+    location VARCHAR(32) PRIMARY KEY,
+    payload JSON NOT NULL,
+    updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+);
+CREATE USER IF NOT EXISTS '$database_user'@'localhost' IDENTIFIED WITH auth_socket AS '$operator_user';
+GRANT SELECT, INSERT, UPDATE ON robotending.calibration_locations TO '$database_user'@'localhost';
+SQL
+runuser -u "$operator_user" -- mysql --protocol=socket -u "$database_user" robotending \
+    -e 'SELECT COUNT(*) AS saved_locations FROM calibration_locations;'

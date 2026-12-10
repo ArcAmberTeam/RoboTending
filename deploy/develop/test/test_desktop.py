@@ -33,6 +33,9 @@ class DesktopSessionsTest(unittest.TestCase):
         account.assert_called_once_with(1000)
         commands = [call.args[0] for call in run.call_args_list]
         for command in commands:
+            if command[0] == "/usr/lib/robotending-manager/configure-database":
+                self.assertEqual(command, ["/usr/lib/robotending-manager/configure-database", "operator"])
+                continue
             self.assertEqual(command[:4], ["runuser", "-u", "operator", "--"])
             self.assertIn("XDG_RUNTIME_DIR=/run/user/1000", command)
             self.assertIn("DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus", command)
@@ -40,6 +43,7 @@ class DesktopSessionsTest(unittest.TestCase):
 
     def test_upgrade_starts_new_console_as_desktop_user(self):
         commands = self.run_session("start")
+        self.assertEqual(commands[-2], ["/usr/lib/robotending-manager/configure-database", "operator"])
         self.assertEqual(commands[-1][-2:], ["restart", "robotending-manager.service"])
 
     def test_logged_out_user_is_not_started_by_root_installer(self):
@@ -56,7 +60,7 @@ class DesktopSessionsTest(unittest.TestCase):
              patch.object(Path, "glob", return_value=[Path("/run/user/1000/bus")]), \
              patch.object(sessions.pwd, "getpwuid", return_value=SimpleNamespace(pw_name="operator")), \
              patch.object(subprocess, "run", side_effect=[SimpleNamespace(returncode=0),
-                 SimpleNamespace(returncode=0), subprocess.CalledProcessError(1, "restart")]):
+                 SimpleNamespace(returncode=0), SimpleNamespace(returncode=0), subprocess.CalledProcessError(1, "restart")]):
             with self.assertRaises(subprocess.CalledProcessError):
                 sessions.main("start")
 

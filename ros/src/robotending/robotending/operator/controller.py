@@ -25,13 +25,14 @@ from .motion import (ACTIVE, AMBER, ARM, ARM102_PHASES, CYAN, DETOUR_REASONS,
                      FEEDBACK_REASONS, MODES, MUTED, PHASES, RED, TRACKING, Monitor, tag_observation)
 from .can_client import CanClient
 from .vision_client import VisionClient
+from .camera_view import camera_view
+from .locations import Locations
 
 
 class Operator(Monitor):
     def __init__(self):
         super().__init__()
         self.can = CanClient(self)
-        self.vision = VisionClient(self)
         self.share = Path(get_package_share_directory("robotending"))
         config = yaml.safe_load((self.share / "config/real-tag-params.yaml").read_text())["/**"]["ros__parameters"]
         description = arm_description()
@@ -40,12 +41,15 @@ class Operator(Monitor):
         self.default_target = TargetTag(config.get("family", "25h9"), config.get("target_id", 0))
         self.target = load_target(self.default_target)
         self.focal = float(config.get("focal_length_px", 520.0))
+        self.vision = VisionClient(self, view_estimate=camera_view(
+            float(config.get("focal_length_px", math.nan)), self.snapshot_model.basis, self.snapshot_model.offset))
         self.size = float(config.get("tag_size_mm", 40.0))
         self.distance = 100.0
         self.speed = float(config.get("max_joint_speed_deg_s", DEFAULT_TAG_SPEED_DEG_S))
         self.rviz_process = None
         self.preview_key = None
         self.preview = None
+        self.locations = Locations()
 
     def poll(self):
         now = time.monotonic()
@@ -213,7 +217,10 @@ class Operator(Monitor):
 
     def execute(self, request):
         action = request.get("action")
-        if action in {"camera_list", "camera_select", "camera_resolutions", "camera_resolution", "vision_state", "yolo_enable"}:
+        if action == "calibration_state": return self.locations.state(self)
+        if action == "calibration_preview": return self.locations.capture(self, request)
+        if action == "calibration_save": return self.locations.save(self, request)
+        if action in {"camera_list", "camera_select", "camera_resolutions", "camera_resolution", "vision_state", "yolo_enable", "camera_view_set"}:
             return self.vision.request(request)
         if action in {"can_list", "can_select"}:
             return self.can.request(request)

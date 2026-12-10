@@ -1,5 +1,8 @@
 """Typed camera RPC and selected-source isolation without opening hardware."""
 import time
+import math
+import numpy as np
+import pytest
 import rclpy
 from rclpy.node import Node
 from rclpy.executors import SingleThreadedExecutor
@@ -11,6 +14,7 @@ from robotending.operator.vision_client import VisionClient
 from robotending.vision import camera_frame_id
 from robotending.operator.controller import Operator
 from unittest.mock import Mock
+from robotending.operator.camera_view import camera_view, CameraViews
 
 
 def test_camera_rpc_and_old_camera_frames_are_discarded():
@@ -126,3 +130,76 @@ def test_ros_compressed_preview_is_forwarded_without_reencoding():
     node = Mock(preview_key=None, preview=None)
     node.vision.image.return_value = CompressedImage(format="jpeg", data=jpeg)
     assert Operator.camera(node, 0.) == "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
+
+
+def test_fov_estimate_uses_focal_length_and_tcp_mounting_basis():
+    # Optical +Z maps to TCP +X; image right maps to TCP -Y.
+    basis = np.array([[0., 0., 1.], [-1., 0., 0.], [0., -1., 0.]])
+    view = camera_view(462., basis)
+    assert view["horizontalFovDeg"] == pytest.approx(2 * math.degrees(math.atan(320 / 462)))
+    assert view["verticalFovDeg"] == pytest.approx(2 * math.degrees(math.atan(240 / 462)))
+    assert view["leftBearingDeg"] == pytest.approx(-view["horizontalFovDeg"] / 2)
+    assert view["rightBearingDeg"] == pytest.approx(view["horizontalFovDeg"] / 2)
+    theta = math.radians(10)
+    yaw = np.array([[math.cos(theta), -math.sin(theta), 0], [math.sin(theta), math.cos(theta), 0], [0, 0, 1]])
+    mounted = camera_view(462., yaw @ basis)
+    assert mounted["leftBearingDeg"] == pytest.approx(view["leftBearingDeg"] - 10)
+    assert mounted["rightBearingDeg"] == pytest.approx(view["rightBearingDeg"] - 10)
+    for focal in (0., -1., math.nan, math.inf):
+        assert camera_view(focal, basis) is None
+    for invalid in (np.zeros((3, 3)), np.eye(2), np.eye(3), -basis):
+        assert camera_view(462., invalid) is None
+
+
+def test_fov_state_requires_fresh_matching_camera_and_resolution(tmp_path):
+    from sensor_msgs.msg import CompressedImage
+    context = rclpy.Context()
+    rclpy.init(context=context, domain_id=229)
+    owner = Node("camera_view_test_owner", context=context)
+    view = camera_view(462., [[0., 0., 1.], [-1., 0., 0.], [0., -1., 0.]])
+    client = VisionClient(owner, domain_id=229, views=CameraViews(view, tmp_path / "views.json"))
+    selected = "/dev/v4l/by-id/usb-UGREEN_Camera_UGREEN_Camera_SN0001-video-index0"
+    def set_source(device, width=640, height=480):
+        config = CameraConfiguration(camera_id=device, resolution=CameraResolution(width=width, height=height))
+        config.header.frame_id = camera_frame_id(device, width, height)
+        config.header.stamp = client.node.get_clock().now().to_msg()
+        client.on_configuration(config)
+        image = CompressedImage(format="jpeg", data=b"image")
+        image.header = config.header
+        client.on_image("camera", image)
+        return image
+    def state():
+        return client.request({"action": "vision_state"})
+    try:
+        assert state()["view"] is None
+        image = set_source(selected)
+        assert state()["view"] == view
+        image.header.stamp.sec -= 2
+        assert state()["view"] is None
+        set_source(selected, 1280, 720)
+        assert state()["view"] is None
+        set_source("/dev/video0")
+        assert state()["view"] is None
+        set_source(selected)
+        assert state()["view"] == view
+        client.configuration.resolution.id = "480p"
+        reply = client.request({"action": "camera_view_set", "camera": selected, "resolution": "480p", "horizontalFovDeg": 90.})
+        assert reply["accepted"] and state()["view"]["horizontalFovDeg"] == 90.
+        assert state()["view"]["source"] == "manual-display"
+        assert view["horizontalFovDeg"] != 90.  # Display overrides never mutate the focal estimate.
+        with pytest.raises(ValueError, match="改变"):
+            client.request({"action": "camera_view_set", "camera": selected, "resolution": "720p", "horizontalFovDeg": 80.})
+        with pytest.raises(ValueError, match="10°"):
+            client.request({"action": "camera_view_set", "camera": selected, "resolution": "480p", "horizontalFovDeg": 180.})
+        assert CameraViews(view, tmp_path / "views.json").get(client.configuration)["horizontalFovDeg"] == 90.
+        client.on_selection(String(data="/dev/video0"))
+        assert state()["view"] is None
+        set_source(selected, 1280, 720)
+        assert state()["view"] is None
+        (tmp_path / "views.json").write_text("broken")
+        set_source(selected)
+        assert state()["streaming"] and state()["view"] is None
+    finally:
+        client.close()
+        owner.destroy_node()
+        context.shutdown()

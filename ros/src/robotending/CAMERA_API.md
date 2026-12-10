@@ -99,3 +99,42 @@ as FPS. It is display FPS, not camera nominal FPS or reciprocal inference
 latency. YOLO's ROS status separately reports `inferenceSize` and smoothed
 published-result `fps`. Legacy `state` includes its image by default; the new
 renderer requests `includeImage:false` to avoid duplicate encoding/transfers.
+
+## Camera angular view
+
+`vision_state` and `state.vision` include nullable `view`, forwarded unchanged
+through Go and available to Rust CLI. Its frame is `gripper_tcp`, forwardAxis
+is `+X`, and source is `measured-focal-estimate`. Width/height are source pixels;
+`horizontalFovDeg` / `verticalFovDeg` are optical angles, while
+`leftBearingDeg` / `rightBearingDeg` project the middle image row onto TCP XY
+(clockwise positive from TCP +X). The UI keeps TCP +X screen-up; it is not a
+world-heading display. The camera mounting basis
+comes from the same station configuration used by the approach geometry.
+
+On 2026-12-10 the target selected the UGREEN by-id device (`0c45:2283`, generic
+USB name `UGREEN Camera`), with V4L2 reporting MJPEG 640×480 at 30 fps. USB
+identity does not establish its retail model or manufacturer FOV. Installed
+`real-tag-params.yaml` records an effective 462 px focal length measured with
+a 40 mm Tag at 500 mm: the centered pinhole estimate is approximately 69.4°
+horizontal and 54.9° vertical. No full lens/hand-eye calibration file was found.
+This estimate ignores lens distortion and assumes a centered principal point;
+it is for visualization, not an obstacle-free or collision-safe workspace.
+
+The view is only returned with a fresh image and matching configuration for
+the existing UGREEN 640×480 source. Offline/stale frames, other cameras and
+other resolutions return null rather than inheriting this estimate: different
+capture modes may crop the sensor. Missing or invalid configured focal length
+also suppresses it. No motion command or calibration write is involved.
+
+`camera_view_set` accepts the expected `camera`, `resolution`, and
+`horizontalFovDeg` (10–170). It persists per-source display overrides in
+`camera-views.json` in the station state directory; returned source is
+`manual-display` and vertical FOV is null. This does not change camera PnP
+intrinsics, hand-eye calibration or the motion model. Known UGREEN mounting
+bearing and offset are retained; for other manually configured sources the
+display assumes alignment with the tool. `originXmm` / `originYmm` represent
+the camera offset on the tool-relative map. The map has ±500 mm display limits,
+which are not a sensor range or a motion workspace limit.
+
+AprilTag location preview/edit/confirm and MySQL persistence are documented in
+[Location API](LOCATION_API.md).

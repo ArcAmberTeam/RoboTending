@@ -1,0 +1,49 @@
+.calibration-panel { width: min(100%, 480px); min-width: 0; justify-self: end; align-self: stretch; display: flex; flex-direction: column; padding: 16px; border-radius: 20px; }
+.calibration-settings { align-self: flex-start; margin-bottom: 12px; height: 28px; padding: 4px 10px; border-radius: 8px; background: rgb(255 255 255 / 55%); }
+.calibration-layout { flex: 1; display: grid; grid-template-columns: 148px minmax(0, 1fr); align-items: center; gap: 16px; }
+.calibration-buttons { display: grid; gap: 12px; }
+.calibration-buttons button { min-height: 42px; height: 42px; width: 100%; padding: 8px 12px; border-radius: 10px; font-size: 13px; background: rgb(255 255 255 / 60%); }
+.calibration-buttons button[aria-pressed="true"] { border-color: #4ca676; color: #176138; }
+.calibration-buttons button:hover, .calibration-settings:hover { background: rgb(255 255 255 / 90%); }
+.calibration-dialog form { display: grid; gap: 14px; padding-top: 24px; }
+.calibration-dialog label { font-size: 14px; font-weight: 600; }
+.calibration-dialog :is(input[type="number"], select) { width: 100%; min-width: 0; border: 1px solid #cdd7e3; border-radius: 10px; background: #fff; padding: 10px 12px; font: inherit; }
+.calibration-dialog :is(input, select):focus-visible { outline: 2px solid #3789ef; outline-offset: 2px; }
+.view-angle-inputs { display: grid; grid-template-columns: minmax(0, 1fr) 90px; align-items: center; gap: 16px; }
+.view-angle-inputs input[type="range"] { width: 100%; accent-color: #238d55; }
+.view-angle-preview .radar-viewport { width: min(100%, 220px); margin-inline: auto; }
+.calibration-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
+.calibration-error { color: #a43e32; font-size: 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.calibration-saved { font-size: 13px; color: #277548; }
+@media (max-width: 620px) {
+  .calibration-layout { grid-template-columns: minmax(0, 1fr); }
+  .calibration-panel .radar-viewport { margin-inline: auto; }
+}
+.radar-editor { position: relative; width: 100%; max-width: 300px; color: #59ff80; font-size: 11px; }
+.radar-editor .radar-viewport { width: 100%; }
+.radar-marker-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; border-radius: 16px; }
+.radar-axis-label { fill: currentColor; opacity: .55; font-size: 13px; }
+.radar-marker { fill: none; stroke: currentColor; stroke-width: 2; }
+.radar-marker.saved { opacity: .8; }
+.radar-marker.editable { cursor: grab; pointer-events: all; touch-action: none; outline: none; }
+.radar-marker.editable:focus-visible { stroke: #fff; }
+.radar-marker.dragging { cursor: grabbing; }
+.radar-marker-hit { fill: transparent; stroke: none; }
+.radar-point-axes { fill: none; stroke: currentColor; stroke-width: .8; stroke-dasharray: 4 5; opacity: .45; }
+.radar-bearing { fill: none; stroke: currentColor; stroke-width: 1; opacity: .65; }
+.radar-angle-arc { fill: none; stroke: currentColor; stroke-width: 1; opacity: .8; }
+.radar-origin-angle { position: absolute; transform: translate(-50%, -50%); text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.radar-edit-actions { position: absolute; top: 8px; right: 10px; display: flex; gap: 12px; z-index: 3; }
+.radar-edit-actions button { padding: 0; color: #59ff80; background: none; border: 0; font: inherit; cursor: pointer; }
+.radar-edit-actions button:disabled { opacity: .4; cursor: default; }
+.radar-edit-actions button:hover:not(:disabled) { color: #c0ffce; }
+.radar-tag-select { position: absolute; top: 7px; left: 7px; width: 113px; font: inherit; color: #59ff80; background: #000; border: 0; }
+.radar-point-fields { border: 0; padding: 0; margin: 0; }
+.radar-point-fields label { display: flex; align-items: center; white-space: nowrap; }
+.radar-point-fields input { width: 44px; padding: 1px 2px; border: 0; border-radius: 0; outline: 0; color: #7fff9d; background: transparent; font: inherit; text-align: center; caret-color: #a6ffbb; }
+.radar-point-fields input:focus { background: rgb(0 0 0 / 80%); box-shadow: inset 0 -1px currentColor; }
+.radar-point-fields span { opacity: .65; font-size: 9px; }
+.radar-angles { position: absolute; pointer-events: auto; transform: translateY(-100%); }
+.radar-x-value { position: absolute; bottom: 14px; transform: translateX(-50%); }
+.radar-y-value { position: absolute; left: 7px; transform: translateY(-50%); }
+.radar-edit-error { position: absolute; left: 8px; right: 8px; bottom: 2px; font-size: 9px; color: #ffa195; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }

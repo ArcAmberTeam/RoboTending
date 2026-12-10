@@ -52,19 +52,27 @@ func New(station Station, token string) http.Handler {
 func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 	input, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
 	var request struct {
-		Resolution   string `json:"resolution"`
-		IncludeImage *bool  `json:"includeImage"`
-		Action       string `json:"action"`
-		Interface    string `json:"interface"`
-		Camera       string `json:"camera"`
-		Enabled      *bool  `json:"enabled"`
+		Draft         string   `json:"draft"`
+		XMM           *float64 `json:"xMm"`
+		YMM           *float64 `json:"yMm"`
+		HorizontalFov *float64 `json:"horizontalFovDeg"`
+		Location      string   `json:"location"`
+		TagID         *int     `json:"tagId"`
+		Family        string   `json:"family"`
+		Size          *float64 `json:"size"`
+		Resolution    string   `json:"resolution"`
+		IncludeImage  *bool    `json:"includeImage"`
+		Action        string   `json:"action"`
+		Interface     string   `json:"interface"`
+		Camera        string   `json:"camera"`
+		Enabled       *bool    `json:"enabled"`
 	}
 	if err != nil || json.Unmarshal(input, &request) != nil {
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid operator request"})
 		return
 	}
 	switch request.Action {
-	case "state", "can_list", "can_select", "camera_list", "camera_select", "camera_resolutions", "camera_resolution", "camera_frame", "vision_state", "vision_connect", "yolo_enable", "connect", "enable", "disable", "hold", "return_zero", "snapshot", "rviz_mode", "tag", "approach", "arm102", "zero", "undo", "target", "speed", "open_rviz", "detach":
+	case "state", "can_list", "can_select", "camera_list", "camera_select", "camera_resolutions", "camera_resolution", "camera_frame", "vision_state", "vision_connect", "yolo_enable", "camera_view_set", "calibration_state", "calibration_preview", "calibration_save", "connect", "enable", "disable", "hold", "return_zero", "snapshot", "rviz_mode", "tag", "approach", "arm102", "zero", "undo", "target", "speed", "open_rviz", "detach":
 	default:
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Unsupported operator action"})
 		return
@@ -73,11 +81,11 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid CAN interface"})
 		return
 	}
-	if (request.Action == "camera_select" || request.Action == "camera_resolution") && (len(request.Camera) == 0 || len(request.Camera) > 512 || strings.ContainsAny(request.Camera, "\x00\r\n")) {
+	if (request.Action == "camera_select" || request.Action == "camera_resolution" || request.Action == "camera_view_set" || request.Action == "calibration_preview") && (len(request.Camera) == 0 || len(request.Camera) > 512 || strings.ContainsAny(request.Camera, "\x00\r\n")) {
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid camera"})
 		return
 	}
-	if request.Action == "camera_resolution" && request.Resolution != "480p" && request.Resolution != "720p" && request.Resolution != "1080p" {
+	if (request.Action == "camera_resolution" || request.Action == "camera_view_set" || request.Action == "calibration_preview") && request.Resolution != "480p" && request.Resolution != "720p" && request.Resolution != "1080p" {
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid camera resolution"})
 		return
 	}
@@ -85,7 +93,19 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusBadRequest, map[string]string{"error": "enabled must be boolean"})
 		return
 	}
-	if request.Action != "state" && request.Action != "can_list" && request.Action != "camera_list" && request.Action != "camera_resolutions" && request.Action != "camera_frame" && request.Action != "vision_state" && request.Action != "hold" && request.Action != "detach" {
+	if request.Action == "camera_view_set" && (request.HorizontalFov == nil || *request.HorizontalFov < 10 || *request.HorizontalFov > 170) {
+		respond(w, http.StatusBadRequest, map[string]string{"error": "View angle must be 10–170 degrees"})
+		return
+	}
+	if request.Action == "calibration_preview" && ((request.Location != "fixture" && request.Location != "output_tray" && request.Location != "input_tray") || request.TagID == nil || *request.TagID < 0 || *request.TagID > 65535 || len(request.Family) == 0 || len(request.Family) > 32 || request.Size == nil || *request.Size < 10 || *request.Size > 300) {
+		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid AprilTag calibration request"})
+		return
+	}
+	if request.Action == "calibration_save" && ((request.Location != "fixture" && request.Location != "output_tray" && request.Location != "input_tray") || len(request.Draft) != 36 || request.XMM == nil || request.YMM == nil || *request.XMM < -500 || *request.XMM > 500 || *request.YMM < -500 || *request.YMM > 500) {
+		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid calibration point"})
+		return
+	}
+	if request.Action != "state" && request.Action != "can_list" && request.Action != "camera_list" && request.Action != "camera_resolutions" && request.Action != "camera_frame" && request.Action != "vision_state" && request.Action != "calibration_state" && request.Action != "hold" && request.Action != "detach" {
 		if !s.busy.CompareAndSwap(false, true) {
 			respond(w, http.StatusConflict, map[string]string{"error": "A station operation is already running"})
 			return

@@ -33,6 +33,7 @@ def main(action):
             # Stop only the packaged console; never terminate unrelated user processes.
             command("stop", "robotending-manager.service")
         elif command("is-active", "--quiet", "graphical-session.target", check=False).returncode == 0:
+            subprocess.run(["/usr/lib/robotending-manager/configure-database", user], check=True, timeout=60)
             command("restart", "robotending-manager.service")
 
 

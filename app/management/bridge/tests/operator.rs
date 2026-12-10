@@ -76,6 +76,10 @@ fn can_actions_use_the_same_ros_socket_and_preserve_selection() {
         "camera_resolution",
         "camera_frame",
         "vision_state",
+        "camera_view_set",
+        "calibration_state",
+        "calibration_preview",
+        "calibration_save",
         "yolo_enable",
     ]
     .iter()

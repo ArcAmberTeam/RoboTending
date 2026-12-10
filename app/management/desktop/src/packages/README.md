@@ -58,3 +58,23 @@ VisionState contracts through ManagerAPI. ROS owns V4L2 and the single capture
 stream; the operator bridges domain 42 vision data to its domain 43 gateway.
 Go serializes camera changes and starts vision through Rust, independently of
 arm feedback. YOLO inference stays behind the core vision algorithm interface.
+
+The private `RadarViewport` renders `VisionState.view` from ROS on the right of
+the lower card. It uses a tool-relative frame: TCP +X points screen-up, with
+camera bearings projected onto TCP XY. ROS owns the measured-focal estimate
+and camera mounting basis; Go/Rust forward the existing state response. Missing
+or stale camera geometry hides the FOV, leaving the arm-forward reference line.
+The FOV boundary is angular; its clipped edge does not represent a measured range.
+It has no synthetic obstacles or station commands.
+
+`CalibrationPanel` owns the three location drafts and the inline `RadarEditor`.
+The map uses millimetres (±500 mm), screen X = -TCP Y and screen Y = TCP X.
+AprilTag preview captures an immutable TCP reference; dragging and angle/distance
+inputs edit a local draft. Only explicit confirmation sends `calibration_save`.
+The operator validates fresh, stationary, timestamp-matched observations and
+persists the resulting base-frame reference in local MySQL through a private
+store adapter. Database I/O runs in a single-worker executor, outside
+ROS callbacks. Go validates/serializes writes; Rust only forwards the protocol.
+No location capture, configuration or drag action sends a motion command.
+`ui/dialog.tsx` provides the native controlled settings dialog; location editing
+stays inside the radar. Settings change display FOV only, never motion intrinsics.
