@@ -20,6 +20,11 @@ pub(super) fn request() -> Result<Reply, String> {
     let action = value.get("action").and_then(|v| v.as_str()).unwrap_or("");
     if ![
         "state",
+        "cycle_prepare",
+        "cycle_begin",
+        "cycle_stop",
+        "cycle_state",
+        "cycle_reset",
         "can_list",
         "can_select",
         "camera_list",

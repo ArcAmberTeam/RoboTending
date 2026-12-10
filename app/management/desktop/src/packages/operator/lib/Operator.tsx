@@ -128,7 +128,7 @@ export function Operator({ api }: { api: ManagerAPI }) {
         <CameraConnection api={api} waiting={connecting} locked={Boolean(pending || selectingCan || state?.busy)}
           vision={state?.vision} onBusy={setSelectingCamera} onError={report} />
       </div>
-      <CalibrationPanel api={api} view={state?.vision?.view} />
+      <CalibrationPanel api={api} view={state?.vision?.view} operator={state} onError={report} />
     </Card>
     <NoticeDialog notice={notices[0]} onClose={() => setNotices((previous) => previous.slice(1))} />
   </section>;

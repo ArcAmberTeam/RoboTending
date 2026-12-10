@@ -54,6 +54,7 @@ fn connection_prepares_only_the_selected_workspace_and_propagates_failure() {
     fs::set_permissions(launcher, fs::Permissions::from_mode(0o700)).unwrap();
     for (action, launcher_action, exit) in [
         ("connect", "real-connect", "0"),
+        ("handling", "real-handling", "0"),
         ("connect", "real-connect", "17"),
         ("observe", "real-monitor", "0"),
         ("observe", "real-monitor", "17"),

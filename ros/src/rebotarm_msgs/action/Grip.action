@@ -1,0 +1,11 @@
+# Total distance between fingers, metres. Torque is motor-shaft Nm, not finger force.
+float64 opening_m
+float64 max_torque_nm
+---
+bool reached
+bool contact
+float64 opening_m
+string message
+---
+float64 opening_m
+float64 torque_nm

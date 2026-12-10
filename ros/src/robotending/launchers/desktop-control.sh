@@ -219,6 +219,10 @@ case "$action" in
         export ROS_DOMAIN_ID=43
         start_real_connection
         ;;
+    real-handling)
+        export ROS_DOMAIN_ID=43
+        start_moveit run-real-moveit.sh real-moveit
+        ;;
     real-stack)
         export ROS_DOMAIN_ID=43
         start_real_stack

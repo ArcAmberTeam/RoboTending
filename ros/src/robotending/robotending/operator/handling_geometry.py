@@ -1,0 +1,132 @@
+"""PickDock geometry in metres, derived from the user's FreeCAD assembly."""
+
+import math
+
+import cv2
+import numpy as np
+
+from robotending_core.arm.robot_model import compose_transform
+from robotending_core.approach.whole_arm_approach import solve_bounded
+
+
+TAG_SIDE = .04
+TAG_CAD = {
+    0: compose_transform((-.011, -.0494, .0415), (math.pi/2, 0, 0)),
+    2: compose_transform((0, -.098, .004)),
+}
+TIP_CAD = np.array([0., 0., .080])  # 6 mm above the CAD pocket floor.
+LIFT = .060  # Clears the 14 mm locating peg before any horizontal travel.
+RETRACT = .060
+GRASP_WIDTH = .040
+
+
+def tcp(model, joints):
+    camera, optical, axes, origins = model.camera(joints)
+    rotation = optical @ model.basis.T
+    pose = compose_transform()
+    pose[:3, :3] = rotation
+    pose[:3, 3] = camera - rotation @ model.offset
+    return pose, axes, origins
+
+
+def require_pose(value):
+    pose = np.asarray(value, dtype=float)
+    if (pose.shape != (4, 4) or not np.all(np.isfinite(pose))
+            or not np.allclose(pose[3], [0, 0, 0, 1])
+            or not np.allclose(pose[:3, :3].T@pose[:3, :3], np.eye(3), atol=1e-5)
+            or not math.isclose(np.linalg.det(pose[:3, :3]), 1., abs_tol=1e-5)):
+        raise ValueError("夹具位姿无效")
+    return pose
+
+
+def board_from_record(record):
+    if (record.get("frame") != "base_link" or record.get("family") != "25h9"
+            or record.get("tagId") not in TAG_CAD or abs(record.get("tagSizeMm", 0)-40) > .01):
+        raise ValueError("该工位需要使用 40 mm 的 25h9 Tag 0 或 2 标定")
+    board = require_pose(record["transform"]) @ np.linalg.inv(TAG_CAD[record["tagId"]])
+    if board[2, 2] < .94 or not -.1 <= board[2, 3] <= .5:
+        raise ValueError("标定位姿与水平底座不一致，请重新标定夹具")
+    return board
+
+
+def board_observation(frame, focal):
+    if (frame is None or not frame.frame_valid or frame.family != "25h9"
+            or (frame.image_width, frame.image_height) != (640, 480)):
+        raise ValueError("等待夹爪相机 480p 的 Tag 0 和 2")
+    object_points, image_points = [], []
+    corners = np.array([[-.02, .02, 0], [.02, .02, 0], [.02, -.02, 0], [-.02, -.02, 0]])
+    for tag_id in (0, 2):
+        matches = [tag for tag in frame.detections if tag.id == tag_id]
+        if len(matches) != 1 or matches[0].size_px < 24:
+            raise ValueError("需要同时看清 Tag 0 和 Tag 2")
+        tag = matches[0]
+        points = np.array([(c.x, c.y) for c in tag.corners], dtype=float)
+        if points.shape != (4, 2) or not np.all(np.isfinite(points)):
+            raise ValueError("Tag 四角数据无效")
+        if np.any(points < 3) or np.any(points > np.array([637, 477])):
+            raise ValueError("Tag 靠近画面边缘")
+        object_points.extend(corners@TAG_CAD[tag_id][:3, :3].T + TAG_CAD[tag_id][:3, 3])
+        image_points.extend(points)
+    objects, pixels = np.array(object_points), np.array(image_points)
+    intrinsic = np.array([[focal, 0, 320], [0, focal, 240], [0, 0, 1.]])
+    success, rotation, position = cv2.solvePnP(objects, pixels, intrinsic, np.zeros(5), flags=cv2.SOLVEPNP_SQPNP)
+    if not success: raise ValueError("双 Tag 定位失败")
+    rotation, position = cv2.solvePnPRefineLM(objects, pixels, intrinsic, np.zeros(5), rotation, position)
+    matrix = cv2.Rodrigues(rotation)[0]
+    camera_points = objects@matrix.T + position.reshape(3)
+    projected = cv2.projectPoints(objects, rotation, position, intrinsic, np.zeros(5))[0].reshape(-1, 2)
+    error = float(np.sqrt(np.mean(np.sum((projected-pixels)**2, axis=1))))
+    if (not np.all(np.isfinite(camera_points)) or np.min(camera_points[:, 2]) < .06
+            or np.max(camera_points[:, 2]) > .8 or error > 1.8):
+        raise ValueError("双 Tag 与夹具 CAD 几何不匹配，已停止下降")
+    pose = compose_transform()
+    pose[:3, :3], pose[:3, 3] = matrix, position.reshape(3)
+    return pose, error
+
+
+def look_pose(board, model, elevation=.18, distance=.10, inverted=False):
+    """Oblique view of the vertical ID 0 and the horizontal ID 2 shelf."""
+    target = board[:3, :3]@np.array([-.005, -.06, .035]) + board[:3, 3]
+    camera = target + board[:3, :3]@np.array([0., -distance, elevation])
+    forward = target-camera; forward /= np.linalg.norm(forward)
+    right = np.cross(forward, board[:3, 2]); right /= np.linalg.norm(right)
+    optical = np.column_stack([right, np.cross(forward, right), forward])
+    if inverted: optical[:, :2] *= -1
+    rotation = optical@model.basis.T
+    pose = compose_transform()
+    pose[:3, :3], pose[:3, 3] = rotation, camera-rotation@model.offset
+    return pose
+
+
+def grip_pose(board, height=0.):
+    # TCP +X is forward towards the finger tips, +Y is the opening axis.
+    pose = compose_transform()
+    pose[:3, :3] = board[:3, :3]@np.array([[0, 1, 0], [0, 0, -1], [-1, 0, 0.]])
+    pose[:3, 3] = board[:3, :3]@(TIP_CAD+[0, 0, height])+board[:3, 3]
+    return pose
+
+
+def inverse(model, start, target, limits):
+    lower, upper = np.asarray(limits).T
+    seeds = [np.asarray(start)]
+    bearing = math.atan2(target[1, 3], target[0, 3])
+    for values in ((-70, -70, 45, 0, 0), (-120, -100, 60, 0, 0),
+                   (-80, -70, 30, 0, 90), (-80, -70, 30, 0, -90),
+                   (-150, -140, -60, 0, 0)):
+        seeds.append(np.r_[bearing, np.radians(values)])
+    solutions = []
+    for seed in seeds:
+        q = np.clip(seed, lower, upper)
+        for _ in range(200):
+            pose, axes, origins = tcp(model, q)
+            offset = target[:3, 3]-pose[:3, 3]
+            rotation = cv2.Rodrigues(target[:3, :3]@pose[:3, :3].T)[0].reshape(3)
+            if np.linalg.norm(offset) < .001 and np.linalg.norm(rotation) < math.radians(.8):
+                solutions.append(q.copy()); break
+            jacobian = np.vstack([np.cross(axes, pose[:3, 3]-origins).T, axes.T*.15])
+            delta = solve_bounded(jacobian*5, np.r_[offset, rotation*.15]*5,
+                                  np.maximum(lower-q, -.10), np.minimum(upper-q, .10))
+            if np.max(np.abs(delta)) < 1e-6: break
+            q = np.clip(q+delta, lower, upper)
+    if not solutions: raise ValueError("当前限位内无法到达此取放姿态，已保持")
+    return min(solutions, key=lambda q: np.linalg.norm(q-start))

@@ -21,9 +21,10 @@ type Station interface {
 }
 
 type server struct {
-	station Station
-	token   string
-	busy    atomic.Bool
+	station       Station
+	token         string
+	busy          atomic.Bool
+	handlingEpoch atomic.Uint64
 }
 
 type component struct {
@@ -72,6 +73,7 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch request.Action {
+	case "pickup_test", "collect", "feed", "cycle_stop", "cycle_state", "cycle_reset":
 	case "state", "can_list", "can_select", "camera_list", "camera_select", "camera_resolutions", "camera_resolution", "camera_frame", "vision_state", "vision_connect", "yolo_enable", "camera_view_set", "calibration_state", "calibration_preview", "calibration_save", "connect", "enable", "disable", "hold", "return_zero", "snapshot", "rviz_mode", "tag", "approach", "arm102", "zero", "undo", "target", "speed", "open_rviz", "detach":
 	default:
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Unsupported operator action"})
@@ -105,7 +107,7 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid calibration point"})
 		return
 	}
-	if request.Action != "state" && request.Action != "can_list" && request.Action != "camera_list" && request.Action != "camera_resolutions" && request.Action != "camera_frame" && request.Action != "vision_state" && request.Action != "calibration_state" && request.Action != "hold" && request.Action != "detach" {
+	if request.Action != "cycle_stop" && request.Action != "cycle_state" && request.Action != "state" && request.Action != "can_list" && request.Action != "camera_list" && request.Action != "camera_resolutions" && request.Action != "camera_frame" && request.Action != "vision_state" && request.Action != "calibration_state" && request.Action != "hold" && request.Action != "detach" {
 		if !s.busy.CompareAndSwap(false, true) {
 			respond(w, http.StatusConflict, map[string]string{"error": "A station operation is already running"})
 			return
@@ -113,15 +115,20 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 		defer s.busy.Store(false)
 	}
 	timeout := 6 * time.Second
-	if request.Action == "enable" || request.Action == "connect" || request.Action == "vision_connect" {
+	if request.Action == "enable" || request.Action == "connect" || request.Action == "vision_connect" || request.Action == "pickup_test" || request.Action == "collect" || request.Action == "feed" {
 		timeout = 90 * time.Second
 	} else if request.Action == "disable" {
 		timeout = 20 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
+	if request.Action == "cycle_stop" || request.Action == "hold" || request.Action == "detach" {
+		s.handlingEpoch.Add(1)
+	}
 	var reply bridge.Reply
-	if request.Action == "vision_connect" {
+	if request.Action == "pickup_test" || request.Action == "collect" || request.Action == "feed" {
+		reply, err = s.startHandling(ctx, request.Action)
+	} else if request.Action == "vision_connect" {
 		reply, err = s.connectVision(ctx)
 	} else if request.Action == "connect" {
 		reply, err = s.connect(ctx)

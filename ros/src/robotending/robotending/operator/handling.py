@@ -1,0 +1,405 @@
+"""Explicit, interruptible PickDock cycles owned by the ROS executor.
+
+Preparing services does not move or enable hardware. A run token prevents a
+late Go startup response from restarting a canceled cycle.
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import math
+import os
+from pathlib import Path
+import time
+import uuid
+
+import cv2
+import numpy as np
+from rclpy.task import Future
+from std_srvs.srv import SetBool
+from robotending_core.vision.target_tag import TargetTag
+from .motion import ARM, tag_observation
+from .handling_geometry import (TAG_CAD, LIFT, RETRACT, board_from_record,
+                                board_observation, grip_pose, look_pose, tcp, inverse)
+from .handling_motion import HandlingMotion
+from .handling_scene import HandlingScene
+
+
+KINDS = {"pickup_test": ("fixture", "fixture"), "collect": ("fixture", "output_tray"),
+         "feed": ("input_tray", "fixture")}
+
+
+class Handling:
+    def __init__(self, owner):
+        self.owner = owner
+        self.motion, self.scene = HandlingMotion(self), HandlingScene(self)
+        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="handling-geometry")
+        self.active = self.canceled = False
+        self.kind = self.stage = self.label = self.error = self.run_id = ""
+        self.waiters, self.handles = [], []
+        self.pending_goals = set()
+        self.prepared_at = 0.
+        self.camera = None
+        self.running = None
+        self.expect_rviz = False
+        self.action_results = {}
+        root = Path(os.getenv("XDG_STATE_HOME", str(Path.home()/".local/state")))
+        self.payload_file = root/"rebotarm-desktop/handling-payload.json"
+        self.loaded = False
+
+    def state(self):
+        return dict(active=self.active, kind=self.kind, stage=self.stage, label=self.label,
+                    error=self.error, runId=self.run_id)
+
+    def set_stage(self, stage, label):
+        self.stage, self.label = stage, label
+
+    def configuration(self):
+        vision = self.owner.vision
+        config = vision.configuration
+        return (vision.selected, vision.source, config.resolution.id if config else "")
+
+    def precondition(self):
+        o = self.owner
+        if o.mode not in {"hold", "rviz"} or time.monotonic()-o.joints_at > .25:
+            raise ValueError("请先使能机械臂并等待实时关节反馈")
+        if "finger_left" not in o.joints or not math.isfinite(o.joints["finger_left"]):
+            raise ValueError("未收到夹爪位置反馈")
+        if self.configuration()[1:] != ("gripper_camera_optical_frame", "480p") or abs(o.size-40.) > .01:
+            raise ValueError("取放需要夹爪相机 480p 和 40 mm AprilTag")
+        if not o.vision.current(o.vision.tags, age=.5): raise ValueError("相机实时图像中断")
+
+    def prepare(self, request):
+        if request.get("kind") not in KINDS: raise ValueError("无效取放任务")
+        _, busy = self.owner.availability(time.monotonic())
+        if self.active or busy or self.handles or self.pending_goals: raise ValueError("机械臂仍有未结束的任务")
+        self.precondition()
+        history = [(stamp, q) for stamp, q in self.owner.joint_history if time.monotonic()-stamp <= .4]
+        if (len(history) < 3 or history[-1][0]-history[0][0] < .15
+                or np.max(np.ptp([q for _, q in history], axis=0)) > math.radians(.15)):
+            raise ValueError("请先等待机械臂静止后启动取放")
+        if self.payload_file.exists():
+            raise ValueError("上次夹持尚未确认释放。请先安放夹具并张开夹爪，再使用 cycle_reset 确认恢复")
+        self.kind, self.run_id = request["kind"], str(uuid.uuid4())
+        self.active, self.canceled, self.error, self.loaded = True, False, "", False
+        self.expect_rviz = False
+        self.running = None
+        self.prepared_at = time.monotonic()
+        self.camera = self.configuration()
+        self.set_stage("preparing", "准备取放服务")
+        return self.state()
+
+    def begin(self, request):
+        if not self.active or self.canceled or request.get("runId") != self.run_id or self.stage != "preparing":
+            raise ValueError("取放准备已取消或过期")
+        self.precondition()
+        self.set_stage("starting", "读取标定位置")
+        self.running = self.owner.executor.create_task(self.run)
+        return self.state()
+
+    def stop(self, reason="", run_id=None):
+        if run_id is not None and run_id != self.run_id: return self.state()
+        if not self.active: return self.state()
+        self.canceled = True
+        self.error = reason
+        self.set_stage("stopping", "停止中")
+        for handle in tuple(self.handles): handle.cancel_goal_async()
+        for future, _, _ in tuple(self.waiters):
+            if not future.done(): future.set_exception(ValueError(reason or "任务已取消"))
+        self.owner.halt()
+        return self.state()
+
+    def poll(self, now):
+        if not self.active: return
+        if not self.canceled:
+            if self.stage == "preparing" and now-self.prepared_at > 90:
+                self.stop("取放服务准备超时")
+            elif self.stage != "preparing":
+                try:
+                    self.precondition()
+                    if self.expect_rviz and self.owner.mode != "rviz": raise ValueError("机械臂已退出取放控制模式")
+                    if self.configuration() != self.camera: raise ValueError("取放期间相机配置已改变")
+                    if self.loaded and not .0185 <= self.owner.joints["finger_left"] <= .0215:
+                        raise ValueError("夹持开口改变，已停止移动")
+                except ValueError as error: self.stop(str(error))
+        for future, deadline, sleeping in tuple(self.waiters):
+            if not future.done() and now >= deadline:
+                if sleeping: future.set_result(None)
+                else: future.set_exception(TimeoutError("取放服务或动作响应超时"))
+            if future.done(): self.waiters.remove((future, deadline, sleeping))
+        if (self.canceled and not self.handles and not self.pending_goals and (self.running is None or self.running.done())
+                and self.owner.mode in {"hold", "disabled", "read_only", "fault"}):
+            self.active = False
+            self.set_stage("error" if self.error else "canceled", "任务已停止" if self.error else "已取消")
+
+    async def wait(self, source, seconds):
+        if self.canceled: raise ValueError("任务已取消")
+        result = Future(executor=self.owner.executor)
+        self.waiters.append((result, time.monotonic()+seconds, False))
+        def finish(call):
+            if result.done(): return
+            try: result.set_result(call.result())
+            except Exception as error: result.set_exception(error)
+        source.add_done_callback(finish)
+        answer = await result
+        if self.canceled: raise ValueError("任务已取消")
+        return answer
+
+    async def pause(self, seconds):
+        if self.canceled: raise ValueError("任务已取消")
+        future = Future(executor=self.owner.executor)
+        self.waiters.append((future, time.monotonic()+seconds, True))
+        await future
+        if self.canceled: raise ValueError("任务已取消")
+
+    async def compute(self, operation, *args):
+        return await self.wait(self.worker.submit(operation, *args), 20)
+
+    async def action(self, client, goal, seconds):
+        if not client.server_is_ready(): raise ValueError("动作服务尚未连接")
+        token = self.run_id
+        sent = client.send_goal_async(goal)
+        self.pending_goals.add(sent)
+        def late(call):
+            self.pending_goals.discard(call)
+            try:
+                handle = call.result()
+                if handle.accepted:
+                    self.handles.append(handle)
+                    result = handle.get_result_async()
+                    self.action_results[handle] = result
+                    def done(_):
+                        if handle in self.handles: self.handles.remove(handle)
+                    result.add_done_callback(done)
+                    if self.canceled or token != self.run_id or not self.active:
+                        handle.cancel_goal_async()
+            except Exception: pass
+        sent.add_done_callback(late)
+        handle = await self.wait(sent, 5)
+        if not handle.accepted: raise ValueError("驱动拒绝了取放动作")
+        result = self.action_results[handle]
+        answer = await self.wait(result, seconds)
+        self.action_results.pop(handle, None)
+        if answer.status != 4: raise ValueError("取放动作未成功完成")
+        return answer.result
+
+    def payload(self, present):
+        if present:
+            self.payload_file.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.payload_file.with_suffix(".tmp")
+            temporary.write_text(json.dumps({"runId": self.run_id, "kind": self.kind, "unreleased": True}))
+            temporary.replace(self.payload_file)
+        else:
+            self.payload_file.unlink(missing_ok=True)
+
+    def reset(self):
+        if (self.active or self.handles or self.pending_goals or self.owner.mode not in {"disabled", "read_only"}
+                or time.monotonic()-self.owner.joints_at > .25
+                or self.owner.joints.get("finger_left", 0) < .0275):
+            raise ValueError("先安放夹具、完全张开夹爪并失能，才能清除未释放记录")
+        # No motion and no guessed replacement pose. Next setup overwrites only
+        # this feature's bodies; remove its old attachment on the next scene setup.
+        self.payload(False)
+        self.loaded = False
+        return {"accepted": True}
+
+    async def observe(self, *, pair=True, timeout=3):
+        end, samples, previous_stamp = time.monotonic()+timeout, [], None
+        last_error = "未检测到对应 AprilTag"
+        while time.monotonic() < end:
+            await self.pause(.08)
+            o, frame = self.owner, self.owner.vision.tags
+            if not o.vision.current(frame, age=.25): continue
+            stamp = o.vision.stamp(frame.header)
+            if stamp == previous_stamp: continue
+            previous_stamp = stamp
+            try:
+                observed_at = o.recent_stamp(frame.header.stamp)
+                history = [(t, q) for t, q in o.joint_history if time.monotonic()-.4 <= t]
+                if len(history) < 3 or np.max(np.ptp([q for _, q in history], axis=0)) > math.radians(.15):
+                    raise ValueError("等待机械臂静止")
+                at, joints = min(history, key=lambda item: abs(item[0]-observed_at))
+                if abs(at-observed_at) > .08: raise ValueError("图像与关节反馈时间不一致")
+                if pair:
+                    relative, _ = board_observation(frame, o.focal)
+                else:
+                    rotation, position, _ = tag_observation(frame, TargetTag("25h9", 2), at, 40., o.focal)
+                    relative = np.eye(4); relative[:3, :3], relative[:3, 3] = rotation, position
+                    relative = relative@np.linalg.inv(TAG_CAD[2])
+                camera, basis, _, _ = o.snapshot_model.camera(joints)
+                base = np.eye(4); base[:3, :3], base[:3, 3] = basis, camera
+                board = base@relative
+                if board[2, 2] < .985: raise ValueError("底座姿态与水平桌面不一致")
+                if samples and (np.linalg.norm(board[:3, 3]-samples[0][:3, 3]) > .003
+                        or np.linalg.norm(cv2.Rodrigues(board[:3, :3]@samples[0][:3, :3].T)[0]) > math.radians(2)):
+                    samples.clear()
+                    raise ValueError("Tag 定位尚未稳定")
+                samples.append(board)
+                if len(samples) >= 4: return board
+            except (ValueError, cv2.error) as error:
+                last_error = str(error)
+                samples.clear()
+        raise ValueError(last_error)
+
+    async def find(self, approximate, *, pair=True):
+        self.set_stage("aligning", "底部关节对准标点")
+        q = self.motion.q()
+        direction = approximate[:2, 3]
+        if np.linalg.norm(direction) < .12: raise ValueError("标定点离机械臂基座过近")
+        # joint1 rotates about base +Z; derive the current tool radial bearing
+        # from FK rather than treating a camera-relative radar angle as joint1.
+        tip = tcp(self.owner.snapshot_model, q)[0][:2, 3]
+        if np.linalg.norm(tip) < .04:
+            tip = self.owner.snapshot_model.camera(q)[1][:2, 2]
+        angle = math.atan2(direction[1], direction[0])-math.atan2(tip[1], tip[0])
+        angle = math.atan2(math.sin(angle), math.cos(angle))
+        target = q.copy(); target[0] += angle
+        low, high = self.owner.snapshot_limits[0]
+        if not low <= target[0] <= high: raise ValueError("标点方向超出底部关节限位")
+        await self.motion.move(target, base_only=True)
+        self.set_stage("raising", "抬高机械臂")
+        raised = tcp(self.owner.snapshot_model, self.motion.q())[0]
+        raised[2, 3] = max(raised[2, 3], approximate[2, 3]+.24)
+        await self.motion.move(raised)
+        self.set_stage("searching", "寻找 AprilTag 0 和 2" if pair else "寻找目标底座 Tag 2")
+        # Existing visibility is used immediately. Looking down is a bounded
+        # recovery search, not a forced vertical view of the vertical Tag 0.
+        try: board = await self.observe(pair=pair, timeout=1)
+        except ValueError:
+            board = None
+        wrist_start = self.motion.q()
+        for tilt in (8, 16, 24, 32):
+            if board is not None: break
+            target = wrist_start.copy()
+            target[3] += math.radians(tilt)
+            if target[3] > self.owner.snapshot_limits[3][1]: break
+            await self.motion.move(target)
+            try: board = await self.observe(pair=pair)
+            except ValueError: pass
+        # A second, bounded search uses geometry only when a complete reachable
+        # pose exists. An unreachable candidate never reaches the driver.
+        for elevation in (.20, .16, .12):
+            if board is not None: break
+            target = None
+            for inverted in (False, True):
+                try:
+                    target = await self.compute(inverse, self.owner.snapshot_model, self.motion.q(),
+                        look_pose(approximate, self.owner.snapshot_model, elevation=elevation, inverted=inverted),
+                        self.owner.snapshot_limits)
+                    break
+                except ValueError: pass
+            if target is None: continue
+            await self.motion.move(target)
+            try: board = await self.observe(pair=pair)
+            except ValueError: pass
+        if board is None: raise ValueError("低头搜索后仍未看清 AprilTag，已保持")
+        if np.linalg.norm(board[:3, 3]-approximate[:3, 3]) > .035:
+            raise ValueError("实时夹具位置与保存标点相差超过 35 mm，请重新标定")
+        return board
+
+    async def descend(self, board):
+        """Small collision-checked segments, with live Tag 2 XY correction.
+
+        The vertical Tag 0 becomes occluded by the tool-down camera. Its rigid
+        relation to the shelf's Tag 2 was established by the two-tag search.
+        Depth/orientation stay locked to that board; noisy PnP must not drive Z.
+        """
+        aligned = board.copy()
+        for height in np.linspace(LIFT-.005, 0., 12):
+            observed = await self.observe(pair=False, timeout=1.5)
+            delta = observed[:3, 3]-board[:3, 3]
+            turn = np.linalg.norm(cv2.Rodrigues(observed[:3, :3]@board[:3, :3].T)[0])
+            if np.linalg.norm(delta[:2]) > .012 or abs(delta[2]) > .006 or turn > math.radians(3):
+                raise ValueError("夹持过程中 Tag 位置改变过大，已停止下降")
+            correction = observed[:2, 3]-aligned[:2, 3]
+            length = np.linalg.norm(correction)
+            if length > .0015: correction *= .0015/length
+            aligned[:2, 3] += correction
+            await self.scene.adjust(aligned)
+            self.set_stage("descending", "对准夹持槽并下降")
+            await self.motion.move(grip_pose(aligned, float(height)), cartesian=True)
+        # Do not close if the last visual correction has not converged.
+        observed = await self.observe(pair=False, timeout=1.5)
+        if np.linalg.norm(observed[:2, 3]-aligned[:2, 3]) > .002:
+            raise ValueError("夹爪尚未对准夹持槽，已保持")
+        return aligned
+
+    def destination_clear(self, board):
+        frame, o = self.owner.vision.tags, self.owner
+        if not o.vision.current(frame, age=.25): raise ValueError("目标底座图像已过期")
+        if not any(tag.id == 0 for tag in frame.detections): return
+        rotation, position, _ = tag_observation(frame, TargetTag("25h9", 0),
+            o.recent_stamp(frame.header.stamp), 40., o.focal)
+        camera, basis, _, _ = o.snapshot_model.camera(self.motion.q())
+        measured = camera+basis@position
+        expected = (board@TAG_CAD[0])[:3, 3]
+        if np.linalg.norm(measured-expected) < .06:
+            raise ValueError("目标底座已有 Tag 0 夹具，不能覆盖放置")
+
+    async def run(self):
+        try:
+            records = await self.compute(self.owner.locations.store.load)
+            source_key, destination_key = KINDS[self.kind]
+            if source_key not in records or destination_key not in records:
+                raise ValueError("取料测试只需标定夹具；收料或上料还需标定对应料盘")
+            source = board_from_record(records[source_key])
+            destination = board_from_record(records[destination_key])
+            if any(records[key].get("camera") != self.camera[0] for key in {source_key, destination_key}):
+                raise ValueError("标定所用相机与当前相机不同")
+            deadline = time.monotonic()+25
+            while not (self.motion.ready() and self.scene.ready()):
+                if time.monotonic() >= deadline: raise ValueError("MoveIt 或夹爪动作服务未就绪")
+                await self.pause(.1)
+            response = await self.wait(self.owner.service_clients["mode"].call_async(SetBool.Request(data=False)), 4)
+            if not response.success: raise ValueError(response.message)
+            await self.pause(.2)
+            if self.owner.mode != "rviz": raise ValueError("未确认取放控制模式")
+            self.expect_rviz = True
+            await self.scene.setup(source, destination=destination if source_key != destination_key else None)
+            if source_key != destination_key:
+                if np.linalg.norm(source[:3, 3]-destination[:3, 3]) < .14:
+                    raise ValueError("源与目标底座重叠，请重新标定料盘")
+                destination = await self.find(destination, pair=False)
+                self.destination_clear(destination)
+            source = await self.find(source)
+            await self.scene.setup(source, destination=destination if source_key != destination_key else None)
+            if source_key == destination_key: destination = source.copy()
+            self.set_stage("opening", "完全张开夹爪")
+            await self.motion.grip(.057)
+            self.set_stage("approaching", "移动到夹持槽上方")
+            await self.motion.move(grip_pose(source, LIFT))
+            source = await self.descend(source)
+            if source_key == destination_key: destination = source.copy()
+            self.set_stage("gripping", "夹紧夹具")
+            await self.scene.contacts(True)
+            self.payload(True)  # Persist before closing: interrupted contact is unknown.
+            await self.motion.grip(.035)
+            self.loaded = True
+            await self.scene.attach()
+            self.set_stage("lifting", "抬起脱离定位凸台")
+            await self.motion.move(grip_pose(source, LIFT), cartesian=True)
+            self.set_stage("retracting", "向后缩回")
+            retracted = grip_pose(source, LIFT)
+            radial = retracted[:2, 3]/np.linalg.norm(retracted[:2, 3])
+            retracted[:2, 3] -= radial*RETRACT
+            await self.motion.move(retracted, cartesian=True)
+            self.set_stage("returning", "返回原位" if self.kind == "pickup_test" else "移至目标料盘")
+            await self.motion.move(grip_pose(destination, LIFT), cartesian=self.kind == "pickup_test")
+            self.set_stage("placing", "竖直放回底座")
+            await self.motion.move(grip_pose(destination), cartesian=True)
+            self.set_stage("releasing", "松开夹具")
+            self.loaded = False
+            await self.motion.grip(.057)
+            await self.scene.detach(destination)
+            self.payload(False)
+            self.set_stage("retreating", "抬起退出夹持槽")
+            await self.motion.move(grip_pose(destination, LIFT), cartesian=True)
+            await self.scene.contacts(False)
+            self.owner.halt()
+            self.active = False
+            self.set_stage("complete", "取料测试完成" if self.kind == "pickup_test" else "收料完成" if self.kind == "collect" else "上料完成")
+        except Exception as error:
+            if not self.canceled: self.stop(str(error))
+
+    def close(self):
+        self.stop("操作节点关闭")
+        self.worker.shutdown(wait=False, cancel_futures=True)

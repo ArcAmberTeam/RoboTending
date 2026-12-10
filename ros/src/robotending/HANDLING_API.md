@@ -1,0 +1,96 @@
+# Explicit PickDock handling
+
+The renderer calls Go; Go reserves a ROS run through Rust, starts the headless
+MoveIt launcher, then begins that run. ROS owns the sequence, collision scene,
+feedback and cancellation. The existing `real_arm` process remains the only CAN
+owner, including motor 7. Opening the application never starts a handling cycle
+or enables a motor.
+
+Public Go requests (`POST /v1/operator`):
+
+```json
+{"action":"pickup_test"}
+{"action":"collect"}
+{"action":"feed"}
+{"action":"cycle_stop"}
+{"action":"cycle_state"}
+```
+
+Rust/socket callers use the same state/stop endpoints and the explicit two-phase
+start below. The internal begin action is not exposed by the Go HTTP allowlist.
+
+```json
+{"action":"cycle_prepare","kind":"pickup_test"}
+{"action":"cycle_begin","runId":"<returned-uuid>"}
+```
+
+`state.handling` / `cycle_state` returns `active`, `kind`, `stage`, `label`,
+`error`, and `runId`. A launcher response does not imply physical completion.
+Canceled/expired run IDs cannot begin again. Stop is independent of the Go
+startup lock, cancels accepted and late ROS goals, requests position hold and
+never opens a held fixture. Loss of the operator heartbeat (3 seconds), camera,
+fresh joints, or expected control mode also stops the cycle. No automatic resume.
+
+## Geometry and requirements
+
+The three locations describe identical PickDock bases, as confirmed by the
+operator. `pickup_test` requires **only fixture**. `collect` requires fixture and
+output_tray; `feed` requires input_tray and fixture. Saved MySQL locations are
+rough search references (`motionReady=false`), not executable grasp poses.
+Both 40 mm, 25h9 Tags 0 and 2 are reacquired in fresh, stationary camera frames.
+The source assembly pose is fitted jointly from all eight corners; the two Tags
+are on perpendicular faces. The grasp is not their midpoint. The selected
+UGREEN gripper camera must use 480p and the configured camera mounting estimate.
+Display FOV settings never change motion geometry.
+
+The meshes in `models/pickdock-*.stl` were exported in millimetres from the
+user's `cad/cnc-fixture/B601-PickDock.FCStd`; source SHA-256 and dimensions are in
+`models/pickdock.json`. The original CAD is unchanged. CAD +X is the closing
+axis, +Y points into the cassette, +Z points up. Tag 0 has origin
+(-11,-49.4,41.5) mm and Rx(+90°); Tag 2 has origin (0,-98,4) mm and identity
+rotation. The pocket floor is Z=74 mm, top approximately 91 mm, inner span
+40 mm. The fingertip target is (0,0,80) mm, leaving 6 mm floor clearance.
+The 14 mm locating peg must be cleared before horizontal motion.
+
+## Sequence
+
+1. Confirm enabled stationary feedback, camera, MySQL references and planning
+   services. Do not issue enable implicitly.
+2. Align joint 1 to the fixture bearing, raise the tool, then look for both Tags.
+   If needed, try bounded downward wrist steps and reachable oblique viewpoints.
+   A missing Tag or unreachable/colliding path stops the task.
+3. Fully open to 57 mm, approach above the slots, descend in 5 mm segments.
+   Tag 2 remains the shelf reference when the vertical Tag 0 is occluded.
+   Live XY corrections are limited to 1.5 mm per segment and 12 mm total;
+   inconsistent depth/orientation or unavailable vision stops descent. The final
+   alignment must converge within 2 mm before closing.
+4. Close with a bounded 0.2 Nm motor torque; confirm sustained contact and a
+   measured 37–43 mm opening. An empty close is a failure, never a successful pick.
+5. Attach the cassette collision mesh, lift 60 mm to unseat the locating peg,
+   then retract 60 mm. The test returns to the same base. Transfers use the
+   corresponding calibrated and re-observed Tag 2 destination base.
+6. Descend to the seating position, confirm full opening, detach the cassette,
+   retreat vertically and enter hold. Each transition follows an action result
+   and measured position, never a fixed sleep presented as successful motion.
+
+MoveIt checks the table, base and cassette meshes as well as the robot. Only
+finger/fixture contact while gripping and fixture/base mating contact are
+allowed. Arm/gripper body collisions remain prohibited. Gross paths are limited
+to 4°/s; insertion/unseating/seating paths to 2°/s and 5 mm/s. These are planned
+limits; the physical driver retains its feedback, following-error and thermal
+checks. The gripper's runtime MIT controller bounds torque, slew and duration,
+without storing motor parameters or changing zero offsets.
+
+A local unreleased-payload record is written **before** closing and removed only
+after confirmed opening at the base. A restart cannot silently forget a held
+fixture. After an interrupted grip, manually support and place the fixture,
+fully open the gripper, and disable the arm. Then an explicit socket
+`{"action":"cycle_reset"}` clears the record; it sends no motion. The next
+scene setup removes only this feature's stale attachment.
+
+Camera mounting remains the station estimate. Dual-tag fitting verifies the
+CAD relationship and repeatability, not independent hand-eye accuracy. A clear
+workcell and supervised first run are necessary: monocular YOLO rectangles do
+not provide 3D obstacle geometry, and these CAD collision objects do not model
+unmeasured clutter. Hardware-free tests and planning checks cannot establish
+physical grasp success; that is verified by the operator's real fixture test.
