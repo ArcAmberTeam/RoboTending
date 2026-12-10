@@ -15,7 +15,8 @@ State returns detected tags (all IDs in the configured family), saved locations,
 selected camera/profile and Tag side length in mm. `configured` is true when
 fixture and output tray have saved references; input tray is optional. This is
 configuration completeness, not a motor-enable or trajectory-safety predicate.
-The subsequent pick/place executor is not implemented by this API.
+The explicit PickDock executor is documented in [HANDLING_API.md](HANDLING_API.md);
+its test requires only the fixture reference and reacquires live Tags before gripping.
 
 Preview requires the existing gripper camera at 640×480, a unique sufficiently
 large Tag, a fresh image and joint feedback (0.25 s), a stationary joint history

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { CameraView, LocationDraft, LocationId, LocationState, ManagerAPI, RadarPoint } from "../../contracts";
+import type { CameraView, LocationDraft, LocationId, LocationState, ManagerAPI, OperatorState, RadarPoint } from "../../contracts";
 import { Button } from "../../ui/button";
 import { Card } from "../../ui/card";
 import { CameraSettings } from "./CameraSettings";
 import { RadarEditor } from "./RadarEditor";
+import { HandlingControls } from "./HandlingControls";
 import "./calibration.css";
 
 const locations: { id: LocationId; label: string }[] = [
@@ -13,7 +14,8 @@ const locations: { id: LocationId; label: string }[] = [
 ];
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-export function CalibrationPanel({ api, view }: { api: ManagerAPI; view?: CameraView | null }) {
+export function CalibrationPanel({ api, view, operator, onError }: { api: ManagerAPI; view?: CameraView | null;
+  operator?: OperatorState; onError: (title: string, message: string) => void }) {
   const [settings, setSettings] = useState(false);
   const [preview, setPreview] = useState<CameraView>();
   const [state, setState] = useState<LocationState>();
@@ -51,7 +53,7 @@ export function CalibrationPanel({ api, view }: { api: ManagerAPI; view?: Camera
     } catch (cause) { if (current === revision.current) setError(message(cause)); }
   };
   const begin = (location: LocationId) => {
-    if (busy) return;
+    if (busy || operator?.busy) return;
     revision.current++; setEditing(location); setDraft(undefined); setSelected(""); setError("");
     setPoint(state?.locations[location]?.point ?? { x: 0, y: 250 });
     if (!state) { setError("ROS / MySQL 未连接"); return; }
@@ -73,12 +75,13 @@ export function CalibrationPanel({ api, view }: { api: ManagerAPI; view?: Camera
     finally { setBusy(false); }
   };
   return <Card className="calibration-panel">
-    <Button type="button" variant="outline" size="sm" className="calibration-settings" disabled={busy || !!editing}
+    <Button type="button" variant="outline" size="sm" className="calibration-settings" disabled={busy || !!editing || operator?.busy}
       onClick={() => setSettings(true)}>设置</Button>
     <div className="calibration-layout">
       <div className="calibration-buttons">
-        {locations.map((item) => <Button type="button" variant="outline" key={item.id} disabled={busy} aria-pressed={editing === item.id}
+        {locations.map((item) => <Button type="button" variant="outline" key={item.id} disabled={busy || operator?.busy} aria-pressed={editing === item.id}
           onClick={() => begin(item.id)}>{item.label}</Button>)}
+        <HandlingControls api={api} state={operator} locations={state} locked={busy || !!editing || settings} onError={onError} />
       </div>
       <RadarEditor view={preview ?? view} locations={state?.locations ?? {}} editing={editing} point={point} onPoint={setPoint}
         onConfirm={() => void save()} onCancel={cancel} canConfirm={!!draft && Math.abs(point.x) <= 500 && Math.abs(point.y) <= 500}

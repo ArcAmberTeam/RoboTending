@@ -81,6 +81,11 @@ fn can_actions_use_the_same_ros_socket_and_preserve_selection() {
         "calibration_preview",
         "calibration_save",
         "yolo_enable",
+        "cycle_prepare",
+        "cycle_begin",
+        "cycle_stop",
+        "cycle_state",
+        "cycle_reset",
     ]
     .iter()
     .enumerate()

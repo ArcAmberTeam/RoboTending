@@ -1,7 +1,10 @@
-.calibration-panel { width: min(100%, 480px); min-width: 0; justify-self: end; align-self: stretch; display: flex; flex-direction: column; padding: 16px; border-radius: 20px; }
+.calibration-panel { width: min(100%, 480px); min-width: 0; min-height: 0; overflow: hidden; justify-self: end; align-self: stretch; display: flex; flex-direction: column; padding: 16px; border-radius: 20px; }
 .calibration-settings { align-self: flex-start; margin-bottom: 12px; height: 28px; padding: 4px 10px; border-radius: 8px; background: rgb(255 255 255 / 55%); }
-.calibration-layout { flex: 1; display: grid; grid-template-columns: 148px minmax(0, 1fr); align-items: center; gap: 16px; }
-.calibration-buttons { display: grid; gap: 12px; }
+.calibration-layout { flex: 1; min-height: 0; container-type: size; display: grid; grid-template-columns: 148px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-items: center; gap: 16px; }
+.calibration-buttons { display: grid; gap: 12px; align-content: start; align-self: stretch; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: thin; scrollbar-color: #bbc9d6 transparent; padding: 2px 4px 2px 2px; }
+.handling-controls { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid rgb(90 113 139 / 16%); }
+.handling-controls .handling-stop { color: #a7372c; border-color: rgb(167 55 44 / 30%); }
+.handling-status { font-size: 12px; color: #304b3f; overflow-wrap: anywhere; }
 .calibration-buttons button { min-height: 42px; height: 42px; width: 100%; padding: 8px 12px; border-radius: 10px; font-size: 13px; background: rgb(255 255 255 / 60%); }
 .calibration-buttons button[aria-pressed="true"] { border-color: #4ca676; color: #176138; }
 .calibration-buttons button:hover, .calibration-settings:hover { background: rgb(255 255 255 / 90%); }
@@ -16,10 +19,9 @@
 .calibration-error { color: #a43e32; font-size: 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .calibration-saved { font-size: 13px; color: #277548; }
 @media (max-width: 620px) {
-  .calibration-layout { grid-template-columns: minmax(0, 1fr); }
-  .calibration-panel .radar-viewport { margin-inline: auto; }
+  .calibration-layout { grid-template-columns: 120px minmax(0, 1fr); gap: 8px; }
 }
-.radar-editor { position: relative; width: 100%; max-width: 300px; color: #59ff80; font-size: 11px; }
+.radar-editor { position: relative; width: min(100%, 100cqh); max-width: 300px; justify-self: end; color: #59ff80; font-size: 11px; }
 .radar-editor .radar-viewport { width: 100%; }
 .radar-marker-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; border-radius: 16px; }
 .radar-axis-label { fill: currentColor; opacity: .55; font-size: 13px; }

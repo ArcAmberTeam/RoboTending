@@ -1,0 +1,203 @@
+"""Hardware-free regression for CAD alignment, motion bounds and cancellation."""
+import math
+import time
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import cv2
+import numpy as np
+import pytest
+from geometry_msgs.msg import Point32
+from rebotarm_apriltag_msgs.msg import AprilTagDetection, AprilTagFrame
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+from robotending.arm.gripper import GripServo
+from robotending.operator.handling import Handling
+from robotending.operator.handling_geometry import (TAG_CAD, board_observation, board_from_record,
+                                                    grip_pose, look_pose, TIP_CAD)
+from robotending.operator.handling_motion import retime, pose_message
+from robotending.operator.motion import ARM
+
+
+def frame():
+    # Oblique camera in front of the assembly: both perpendicular tags visible.
+    model = SimpleNamespace(basis=np.eye(3), offset=np.zeros(3))
+    camera = look_pose(np.eye(4), model)
+    transform = np.linalg.inv(camera)
+    corners = np.array([[-.02, .02, 0], [.02, .02, 0], [.02, -.02, 0], [-.02, -.02, 0]])
+    intrinsic = np.array([[462., 0, 320], [0, 462., 240], [0, 0, 1.]])
+    detections = []
+    for identifier, tag in TAG_CAD.items():
+        points = corners@tag[:3, :3].T+tag[:3, 3]
+        pixels = cv2.projectPoints(points, cv2.Rodrigues(transform[:3, :3])[0], transform[:3, 3], intrinsic, np.zeros(5))[0]
+        detections.append(AprilTagDetection(id=identifier, size_px=60.,
+            corners=[Point32(x=float(x), y=float(y)) for x, y in pixels.reshape(-1, 2)]))
+    return AprilTagFrame(family="25h9", frame_valid=True, image_width=640, image_height=480, detections=detections), transform
+
+
+def test_dual_tags_recover_assembly_not_midpoint():
+    image, expected = frame()
+    measured, error = board_observation(image, 462.)
+    np.testing.assert_allclose(measured, expected, atol=1e-6)
+    assert error < .001
+    for identifier in (0, 2):
+        record = dict(frame="base_link", family="25h9", tagId=identifier, tagSizeMm=40., transform=TAG_CAD[identifier])
+        np.testing.assert_allclose(board_from_record(record), np.eye(4), atol=1e-9)
+    target = grip_pose(np.eye(4))
+    np.testing.assert_allclose(target[:3, 3], TIP_CAD)
+    np.testing.assert_allclose(target[:3, 0], [0, 0, -1])
+    np.testing.assert_allclose(target[:3, 1], [1, 0, 0])
+    message = pose_message(target)
+    assert sum(v*v for v in (message.orientation.x, message.orientation.y, message.orientation.z, message.orientation.w)) == pytest.approx(1)
+
+
+@pytest.mark.parametrize("invalid", ["missing", "wrong_family", "duplicates", "wrong_size", "moved"])
+def test_rejects_bad_geometry(invalid):
+    image, _ = frame()
+    if invalid == "missing": image.detections.pop()
+    if invalid == "wrong_family": image.family = "36h11"
+    if invalid == "duplicates": image.detections.append(image.detections[0])
+    if invalid == "wrong_size": image.image_width = 1280
+    if invalid == "moved":
+        for corner in image.detections[0].corners: corner.x += 40.
+    with pytest.raises(ValueError): board_observation(image, 462.)
+
+
+def test_gripper_contact_is_bounded_and_preserved_on_stop():
+    position = -40/57*5
+    servo = GripServo(position, -35/57*5, .2, 0.)
+    contact = False
+    for n in range(1, 100):
+        effort, reached, contact = servo.step(position, 0., n*.05)
+        assert 0 <= effort <= .2 and not reached
+        if contact: break
+    assert contact
+    servo.hold(position)
+    assert servo.step(position, 0., n*.05+.05)[0] == pytest.approx(.2)
+    with pytest.raises(RuntimeError): servo.step(math.nan, 0., 10.)
+
+
+def test_gripper_stop_before_contact_freezes_target():
+    servo = GripServo(-5, 0., .2, 0.)
+    servo.step(-5, 0., .05)
+    servo.hold(-4.9)
+    assert servo.step(-4.9, 0., .1)[0] == pytest.approx(0.)
+
+
+def test_retime_rejects_jump_and_limits_then_enforces_physical_speed():
+    model = SimpleNamespace(offset=np.zeros(3), basis=np.eye(3),
+        camera=lambda q: (np.array([q[0], 0, 0]), np.eye(3), None, None))
+    limits = [(-1., 1.)]*6
+    trajectory = JointTrajectory(joint_names=list(ARM), points=[
+        JointTrajectoryPoint(positions=[v, 0., 0., 0., 0., 0.]) for v in (0., .01, .02)])
+    result, duration = retime(trajectory, np.zeros(6), limits, model, cartesian=True)
+    assert duration >= 4.1 and len(result.points) == 3
+    trajectory.points[-1].positions[0] = .5
+    with pytest.raises(ValueError): retime(trajectory, np.zeros(6), limits, model)
+
+
+def inert_task(tmp_path):
+    task = Handling.__new__(Handling)
+    vision = SimpleNamespace(selected="ugreen", source="gripper_camera_optical_frame",
+        configuration=SimpleNamespace(resolution=SimpleNamespace(id="480p")), tags=object(), current=lambda *a, **k: True)
+    task.owner = SimpleNamespace(mode="hold", joints_at=time.monotonic(), joints={"finger_left": .0285},
+        size=40., vision=vision, availability=lambda now: ({}, False), halt=Mock())
+    task.owner.joint_history=[(time.monotonic()-age,np.zeros(6)) for age in (.3,.2,.1,0)]
+    task.active = task.canceled = task.loaded = False
+    task.kind = task.run_id = task.label = task.stage = task.error = ""
+    task.handles, task.waiters = [], []
+    task.pending_goals = set()
+    task.payload_file = tmp_path/"payload.json"
+    return task
+
+
+def test_canceled_prepare_cannot_begin_and_older_cleanup_cannot_cancel_new_run(tmp_path):
+    task = inert_task(tmp_path)
+    run = task.prepare({"kind": "pickup_test"})
+    task.stop(run_id="obsolete")
+    assert not task.canceled
+    task.stop(run_id=run["runId"])
+    task.owner.halt.assert_called_once()
+    with pytest.raises(ValueError): task.begin({"runId": run["runId"]})
+
+
+def test_unreleased_payload_blocks_new_cycle_until_explicit_open_disarmed_reset(tmp_path):
+    task = inert_task(tmp_path)
+    task.payload(True)
+    with pytest.raises(ValueError): task.prepare({"kind": "pickup_test"})
+    with pytest.raises(ValueError): task.reset()
+    task.owner.mode = "disabled"
+    assert task.reset()["accepted"]
+    assert not task.payload_file.exists()
+
+
+def test_pickup_fixture_only_requirement_is_explicit():
+    from robotending.operator.handling import KINDS
+    assert set(KINDS["pickup_test"]) == {"fixture"}
+
+
+@pytest.mark.parametrize("contact", [True, False])
+def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed_contact(tmp_path, monkeypatch, contact):
+    import rclpy
+    from rclpy.node import Node
+    from rclpy.executors import SingleThreadedExecutor
+    from rclpy.task import Future
+    from robotending.operator import handling as implementation
+    calls = []
+    class Motion:
+        def __init__(self, task): self.task = task
+        def ready(self): return True
+        def q(self): return np.zeros(6)
+        async def move(self, target, **options): calls.append((self.task.stage, np.array(target)))
+        async def grip(self, opening):
+            calls.append(("grip", opening))
+            if opening < .05 and not contact: raise ValueError("empty grip")
+            self.task.owner.joints["finger_left"] = opening/2 if opening > .05 else .020
+    class Scene:
+        def __init__(self, task): pass
+        def ready(self): return True
+        async def setup(self, *a, **k): pass
+        async def adjust(self, *a): pass
+        async def contacts(self, *a): pass
+        async def attach(self): calls.append(("attached", None))
+        async def detach(self, *a): calls.append(("detached", None))
+    monkeypatch.setattr(implementation, "HandlingMotion", Motion)
+    monkeypatch.setattr(implementation, "HandlingScene", Scene)
+    context = rclpy.context.Context(); context.init(domain_id=189)
+    node = Node("handling_test", context=context)
+    executor = SingleThreadedExecutor(context=context); executor.add_node(node)
+    inert = inert_task(tmp_path).owner
+    for name in ("vision", "joints", "size", "joints_at", "mode", "availability", "joint_history"):
+        setattr(node, name, getattr(inert, name))
+    node.halt = lambda: setattr(node, "mode", "hold")
+    async def instant(*a, **k): return None
+    board = np.eye(4); board[0, 3] = .25
+    record = dict(frame="base_link", family="25h9", tagId=2, tagSizeMm=40.,
+                  transform=(board@TAG_CAD[2]).tolist(), camera="ugreen")
+    node.locations = SimpleNamespace(store=SimpleNamespace(load=lambda: {"fixture":record}))
+    def mode(_):
+        node.mode="rviz"
+        result=Future(executor=executor); result.set_result(SimpleNamespace(success=True)); return result
+    node.service_clients={"mode":SimpleNamespace(call_async=mode)}
+    task=Handling(node); task.payload_file=tmp_path/"payload.json"
+    async def observed(*a, **k): return board.copy()
+    task.find=task.observe=observed
+    task.pause=instant
+    timer=node.create_timer(.01, lambda:(setattr(node,"joints_at",time.monotonic()),task.poll(time.monotonic())))
+    try:
+        token=task.prepare({"kind":"pickup_test"})["runId"]
+        task.begin({"runId":token})
+        executor.spin_until_future_complete(task.running,timeout_sec=5)
+        assert task.running.done()
+        stages=[stage for stage,_ in calls]
+        if contact:
+            assert task.stage=="complete"
+            assert stages.index("attached") < stages.index("lifting") < stages.index("retracting") < stages.index("placing")
+            assert stages.index("placing") < stages.index("detached") < stages.index("retreating")
+            assert not task.payload_file.exists()
+        else:
+            assert task.canceled and "empty grip" in task.error
+            assert "lifting" not in stages and "retracting" not in stages
+            assert [value for stage,value in calls if stage=="grip"] == [.057,.035]
+            assert task.payload_file.exists()
+    finally:
+        task.close(); node.destroy_timer(timer); executor.shutdown(); node.destroy_node(); context.try_shutdown()

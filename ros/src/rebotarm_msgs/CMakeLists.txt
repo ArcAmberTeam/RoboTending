@@ -29,6 +29,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/SetGripper.srv"
   "srv/GripperCommand.srv"
   "action/MoveToPose.action"
+  "action/Grip.action"
   DEPENDENCIES builtin_interfaces geometry_msgs std_msgs
 )
 

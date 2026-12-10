@@ -52,6 +52,9 @@ fn workspace() -> Result<PathBuf, String> {
 
 pub(super) fn execute(command: &str) -> Result<String, String> {
     match command {
+        "handling" => {
+            run(Command::new(workspace()?.join("desktop-control.sh")).arg("real-handling"))
+        }
         "vision" => run(Command::new(workspace()?.join("desktop-control.sh")).arg("vision")),
         "observe" => {
             // Startup reads telemetry without upgrading an existing driver or

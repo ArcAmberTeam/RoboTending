@@ -101,6 +101,7 @@ def main():
                 server.shutdown()
                 thread.join()
     finally:
+        node.handling.close()
         node.vision.close()
         node.locations.close()
         node.snapshot_worker.shutdown(wait=False, cancel_futures=True)

@@ -12,6 +12,7 @@ from robotending_core.vision.target_tag import TargetTag
 
 def operator():
     node = Mock()
+    node.handling = None
     node.availability.return_value = ({name: True for name in (
         "hold", "enable", "disable", "arm102", "undo", "zero", "target", "speed",
         "snapshot", "rviz_mode", "tag", "approach", "return_zero",

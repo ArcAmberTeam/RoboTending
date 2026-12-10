@@ -29,6 +29,7 @@ from robotending_core.arm.tracking_limits import MAX_TAG_SPEED_DEG_S
 from robotending_core.arm.zero_offsets import JointZeroOffsets
 from robotending_core.station_paths import state_directory
 from .can_bus import CanBus, DEFAULT_PORT
+from .gripper import GripperDrive
 
 
 ZERO_OFFSETS_PATH = state_directory() / "real-arm-zero-offsets.json"
@@ -246,6 +247,7 @@ class RealArm(Node):
             self, FollowJointTrajectory, "/rebotarm/follow_joint_trajectory", self.execute,
             goal_callback=self.on_goal, cancel_callback=lambda _: CancelResponse.ACCEPT,
         )
+        self.gripper = GripperDrive(self)
         self.create_timer(TICK_S, self.update)
 
     def can_select(self):
@@ -326,6 +328,7 @@ class RealArm(Node):
         return tuple(angle + offset for angle, offset in zip(positions, self.zero.current, strict=True))
 
     def fault(self, reason):
+        if hasattr(self, "gripper"): self.gripper.stop(reason)
         self.get_logger().error(reason)
         self.granted = False
         self.set_mode("fault")
@@ -403,6 +406,7 @@ class RealArm(Node):
                 self.last_goal = positions
 
     def on_hold(self, request, response):
+        if hasattr(self, "gripper"): self.gripper.stop()
         if self.granted:
             try:
                 self.hold()
@@ -416,6 +420,12 @@ class RealArm(Node):
         return response
 
     def on_disable(self, request, response):
+        if hasattr(self, "gripper"):
+            try: self.gripper.disable()
+            except RuntimeError as exc:
+                self.fault(str(exc))
+                response.message = str(exc)
+                return response
         if self.powered:
             try:
                 self.arm.disable(self.indices)
@@ -565,6 +575,8 @@ class RealArm(Node):
         return points
 
     def on_goal(self, goal):
+        if hasattr(self, "gripper") and self.gripper.reserved:
+            return GoalResponse.REJECT
         if self.mode != "rviz" or not self.granted or self.goal_reserved or not self.healthy():
             return GoalResponse.REJECT
         try:
@@ -767,11 +779,13 @@ class RealArm(Node):
                 self.drive_action(now)
             elif self.stream_profile is not None:
                 self.send_stream_target(now)
+            if hasattr(self, "gripper"): self.gripper.update(now)
         except RuntimeError as exc:
             self.fault(f"Hardware write failed: {exc}")
 
     def close(self):
         if self.arm is not None:
+            if hasattr(self, "gripper"): self.gripper.disable()
             if self.test_wrist and self.powered:
                 self.arm.disable(self.indices)
             elif self.granted:

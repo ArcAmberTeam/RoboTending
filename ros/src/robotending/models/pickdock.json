@@ -1,0 +1,27 @@
+{
+  "source": "cad/cnc-fixture/B601-PickDock.FCStd",
+  "sha256": "2ac42a2ac48a96a6c64b6f0fee3b0a089c053b5bdf52d3a212ab6d3b96b89cfb",
+  "meshUnits": "mm",
+  "tagFamily": "25h9",
+  "tagSideMm": 40,
+  "tag0CenterMm": [
+    -11,
+    -49.4,
+    41.5
+  ],
+  "tag2CenterMm": [
+    0,
+    -98,
+    4
+  ],
+  "gripTipMm": [
+    0,
+    0,
+    80
+  ],
+  "gripPocketFloorMm": 74,
+  "graspWidthMm": 40,
+  "pegHeightMm": 14,
+  "liftMm": 60,
+  "retractMm": 60
+}

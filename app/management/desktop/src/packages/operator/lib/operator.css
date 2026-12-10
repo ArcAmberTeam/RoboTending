@@ -1,7 +1,9 @@
-.workspace-main { min-width: 0; max-width: none; padding: 24px; }
-.operator-viewports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto minmax(280px, 1fr); gap: 18px; min-height: calc(100dvh - 48px); }
+.workspace-main { min-width: 0; min-height: 0; max-width: none; height: 100dvh; padding: 24px; overflow: hidden; }
+.workspace-main > div:not([hidden]) { height: 100%; min-height: 0; }
+.operator-viewports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, .9fr) minmax(0, 1.1fr); gap: 18px; height: 100%; min-height: 0; }
 .viewport { position: relative; min-width: 0; min-height: 0; aspect-ratio: 16 / 10; align-self: start; display: flex; flex-direction: column; border: 1px solid #cdd7e3; border-radius: 20px; background: #171d25; box-shadow: 0 8px 24px rgb(35 51 73 / 6%), 0 2px 5px rgb(35 51 73 / 3%); overflow: hidden; }
-.operator-content { grid-column: 1 / -1; min-height: 280px; padding: 24px; display: grid; grid-template-columns: minmax(240px, 360px) minmax(0, 1fr); align-items: stretch; gap: 24px; }
+.operator-viewports > .viewport { aspect-ratio: auto; height: 100%; align-self: stretch; }
+.operator-content { grid-column: 1 / -1; min-height: 0; padding: 24px; display: grid; grid-template-columns: minmax(200px, 360px) minmax(0, 1fr); align-items: stretch; gap: 24px; }
 .operator-power { display: flex; align-items: center; gap: 14px; min-height: 44px; }
 .operator-power > span { color: #344c6c; font-size: 14px; }
 .operator-connections { display: grid; gap: 18px; width: 100%; max-width: 360px; align-self: flex-start; }
@@ -27,8 +29,13 @@
 .viewport-tool:hover { background: #344152; }
 .viewport-tool:focus-visible { outline: 2px solid #87b7f3; outline-offset: 3px; }
 @media (max-width: 900px) {
-  .operator-content { grid-template-columns: minmax(0, 1fr); }
-  .workspace-main { padding: 20px; }
-  .operator-viewports { min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(280px, 1fr); }
+  .operator-content { grid-template-columns: minmax(160px, .65fr) minmax(0, 1fr); gap: 12px; padding: 12px; }
+  .workspace-main { padding: 12px; }
+}
+@media (max-height: 850px) {
+  .operator-viewports { grid-template-rows: minmax(0, .7fr) minmax(0, 1.3fr); }
+  .operator-connections { gap: 10px; }
+  .can-connection { gap: 5px; }
+  .can-connection select { padding-block: 7px; }
 }
 .camera-resolution { margin-top: 10px; }

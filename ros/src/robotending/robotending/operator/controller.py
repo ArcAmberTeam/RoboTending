@@ -27,6 +27,7 @@ from .can_client import CanClient
 from .vision_client import VisionClient
 from .camera_view import camera_view
 from .locations import Locations
+from .handling import Handling
 
 
 class Operator(Monitor):
@@ -50,6 +51,7 @@ class Operator(Monitor):
         self.preview_key = None
         self.preview = None
         self.locations = Locations()
+        self.handling = Handling(self)
 
     def poll(self):
         now = time.monotonic()
@@ -57,11 +59,13 @@ class Operator(Monitor):
         self.poll_snapshot()
         self.poll_motion(now)
         self.poll_speed_support(now)
+        self.handling.poll(now)
 
     def availability(self, now):
         feedback = now - self.joints_at <= .6
         moveit = self.collision.service_is_ready()
         busy = (self.command is not None or self.stop_call is not None or self.planned_motion is not None
+                or bool(getattr(self, "handling", None) and self.handling.active)
                 or self.snapshot_job is not None
                 or bool(self.approach_check and self.approach_check.finished_at is not None))
         operational = self.mode in ACTIVE and feedback and not busy
@@ -196,6 +200,7 @@ class Operator(Monitor):
             "busy": busy, "allowed": allowed, "feedback": feedback,
             "moveit": self.collision.service_is_ready(), "image": self.camera(now) if include_image else None,
             "vision": self.vision.state(),
+            "handling": self.handling.state(),
             "joints": [math.degrees(self.joints[name]) if feedback else None for name in ARM],
             "target": {"family": target.family, "id": target.target_id}, "detection": detection,
             "settings": {"size": self.size, "distance": self.distance, "speed": self.speed},
@@ -217,6 +222,18 @@ class Operator(Monitor):
 
     def execute(self, request):
         action = request.get("action")
+        if action == "cycle_state": return self.handling.state()
+        if action == "cycle_prepare": return self.handling.prepare(request)
+        if action == "cycle_begin": return self.handling.begin(request)
+        if action == "cycle_stop": return self.handling.stop(run_id=request.get("runId"))
+        if action == "cycle_reset": return self.handling.reset()
+        if action in {"hold", "detach", "disable"} and getattr(self, "handling", None) and self.handling.active:
+            self.handling.stop()
+            if action == "disable": self.command = self.send("disable", Trigger.Request())
+            return {"accepted": True}
+        if getattr(self, "handling", None) and self.handling.active and action not in {
+                "state", "camera_frame", "vision_state", "camera_list", "camera_resolutions", "can_list", "calibration_state"}:
+            raise ValueError("取放任务执行中，请先停止任务")
         if action == "calibration_state": return self.locations.state(self)
         if action == "calibration_preview": return self.locations.capture(self, request)
         if action == "calibration_save": return self.locations.save(self, request)
