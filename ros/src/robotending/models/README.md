@@ -10,5 +10,20 @@ Bundled ONNX weights avoid network downloads when a camera is selected.
 - Input: RGB float32 1×3×640×640, letterboxed and divided by 255.
 - Output: 1×84×8400 (80 COCO classes); names extracted from ONNX metadata.
 
-This model detects generic objects. AprilTag IDs 0 and 2 are decoded by the
+Capture profiles use fixed ONNX tensors: 480p → 320, 720p → 480, 1080p → 640.
+The additional exports use the same weights, exporter and options, with `imgsz`
+set to 320 or 480; static tensors keep OpenCV DNN compatibility.
+
+ AprilTag IDs 0 and 2 are decoded by the
 AprilTag node, independently of YOLO classes, from the same selected camera.
+
+- `yolo11n-320.onnx` SHA-256: `2d3b57804b0326f838ca6d03a2e9b0b35fde6ed36cc9fd07e9ece56a8c4b3502`.
+
+- `yolo11n-480.onnx` SHA-256: `6996c4a9959c2c9e40a3e43015a670c450c78cb0b010e46994b929e294d31a23`.
+
+The pretrained network still has COCO class scores internally. The application
+collapses their maximum into one object confidence before class-agnostic NMS;
+its public results always use `class_id=-1`, `label="object"`. No semantic
+category is displayed or exposed. This is not a newly trained class-free model
+and does not guarantee detection of unknown objects or every obstacle. Smaller
+inference tensors trade small-object recall for throughput.

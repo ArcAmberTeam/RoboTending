@@ -141,10 +141,12 @@ def detect_apriltags(
 
 class CameraStream:
     def __init__(self, device: str, target_id: int | None = None, family: str = "36h11",
-                 *, refine_corners: bool = False) -> None:
+                 *, refine_corners: bool = False, width: int = 640, height: int = 480,
+                 pixel_format: str | None = None) -> None:
         if family not in TAG_FAMILIES:
             raise ValueError(f"不支持的 AprilTag 编码：{family}")
         self.device = device.strip()
+        self.width, self.height, self.pixel_format = width, height, pixel_format
         self._target = family, target_id
         self.refine_corners = refine_corners
         self.frames: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1)
@@ -218,8 +220,13 @@ class CameraStream:
             capture = cv2.VideoCapture(self.device, cv2.CAP_V4L2)
             if not capture.isOpened():
                 raise RuntimeError(f"无法打开相机：{self.device}")
-            capture.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-            capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+            if self.pixel_format:
+                capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*self.pixel_format))
+            capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+            capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+            actual = (round(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), round(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+            if actual != (self.width, self.height):
+                raise RuntimeError(f"相机未接受所选分辨率：请求 {self.width}×{self.height}，实际 {actual[0]}×{actual[1]}")
             capture.set(cv2.CAP_PROP_FPS, 30.0)
             capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
@@ -241,6 +248,8 @@ class CameraStream:
                     time.sleep(0.05)
                     continue
                 read_failures = 0
+                if frame.shape[:2] != (self.height, self.width):
+                    raise RuntimeError("相机帧尺寸与所选分辨率不符")
 
                 detect_started = time.monotonic()
                 frame_family, target_id = self._target

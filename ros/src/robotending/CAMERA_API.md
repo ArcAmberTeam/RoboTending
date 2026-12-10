@@ -12,11 +12,32 @@ separate rclpy context, without MoveIt or the tracking node.
 | --- | --- | --- |
 | `/rebotarm/camera/list` | `rebotarm_msgs/srv/ListCameras` | devices, selected_id, can_select, streaming, message |
 | `/rebotarm/camera/select` | `rebotarm_msgs/srv/SelectCamera` | id → success, selected_id, message |
+| `/rebotarm/camera/resolutions` | `rebotarm_msgs/srv/ListCameraResolutions` | supported profiles, configuration, can_select, message |
+| `/rebotarm/camera/resolution` | `rebotarm_msgs/srv/SetCameraResolution` | camera_id + id → success, configuration, message |
 | `/rebotarm/yolo/enable` | `std_srvs/srv/SetBool` | data → success, message |
 
 `/rebotarm/camera/selected` is a retained `std_msgs/String` device path.
+`/rebotarm/camera/configuration` is a retained `CameraConfiguration`: selected
+camera ID, profile (id, width, height, inference_size), and a header containing
+the source identity and switch timestamp. `ListCameras` also returns this
+configuration and the supported resolutions. Rebuild all ROS clients when
+upgrading the extended ListCameras interface.
+
+V4L2 ENUM_FMT / ENUM_FRAMESIZES generate only supported 480p (640×480), 720p
+(1280×720) and 1080p (1920×1080) profiles. MJPEG is preferred over YUYV. The
+capture verifies negotiated and delivered dimensions rather than silently
+accepting camera fallback. Per-camera preferences are saved atomically in
+`~/.local/state/robotending/camera-selection.json`. A resolution request names
+the expected camera to reject stale UI/CLI selections. Selection acknowledgment
+is distinct from actual capture (`streaming`); device errors appear in `message`.
+The corresponding YOLO tensors are 320, 480 and 640 respectively.
 Images (`sensor_msgs/Image`, sensor QoS): `/rebotarm/camera/image_raw`,
 `/rebotarm/apriltag/image`, `/rebotarm/yolo/image`.
+Annotated previews also publish `sensor_msgs/CompressedImage` (JPEG, maximum
+960 pixels wide) on `/rebotarm/apriltag/image/compressed` and
+`/rebotarm/yolo/image/compressed`. The operator subscribes to these topics and
+forwards their JPEG bytes through Go without re-encoding. Raw capture and
+inference keep the selected full resolution; raw Image APIs remain available.
 Results: `/rebotarm/apriltag/detections` (`AprilTagFrame`),
 `/rebotarm/yolo/detections` (`ObjectDetectionFrame`).
 `/rebotarm/yolo/status` is retained JSON in `std_msgs/String`.
@@ -32,8 +53,9 @@ Unplugged devices and capture failures remain visible in the list/status.
 Frames and results are discarded when their source or timestamp predates a
 switch, or their age exceeds 0.8 seconds. Non-gripper cameras can be previewed
 and detected, but their detections are not used for physical motion with the
-gripper camera calibration. The original UGREEN by-id path retains its existing
-gripper frame identity. Other cameras require separate extrinsic calibration
+gripper camera calibration. The original UGREEN by-id path at 640×480 retains its existing
+gripper frame identity. Other resolutions have a separate identity and are not
+used by motion consumers with the existing 640×480 calibration. Other cameras require separate extrinsic calibration
 before motion integration.
 
 ## Go / Rust CLI
@@ -44,6 +66,10 @@ the existing `operator.sock` through `rt-system-bridge operator`:
 ```json
 {"action":"camera_list"}
 {"action":"camera_select","camera":"/dev/v4l/by-id/<capture-device>"}
+{"action":"camera_resolutions"}
+{"action":"camera_resolution","camera":"/dev/v4l/by-id/<capture-device>","resolution":"720p"}
+{"action":"camera_frame"}
+{"action":"state","includeImage":false}
 {"action":"vision_state"}
 {"action":"yolo_enable","enabled":true}
 ```
@@ -59,3 +85,17 @@ for the list service. This starts only operator, camera and YOLO; it does not
 enable motors. ROS calls have a 2.5 second response deadline. The frontend
 starts vision after its initial arm connection attempt, even if arm feedback
 failed, and places selection below the CAN selector.
+
+Object results contain only `class_id=-1`, `label="object"`, confidence and box
+geometry after class-agnostic NMS. The renderer receives a ROS-annotated JPEG
+via Go: object boxes are red, AprilTag 0/2 outlines green, with no category or
+confidence text. The AprilTag fallback image uses the same green outlines.
+See model provenance and detection limitations in `models/README.md`.
+
+`camera_frame` returns `{image, frameId}` from the latest fresh ROS image,
+independently of 250 ms joint polling. The renderer keeps one frame request in
+flight and displays the number of distinct images loaded in the past second
+as FPS. It is display FPS, not camera nominal FPS or reciprocal inference
+latency. YOLO's ROS status separately reports `inferenceSize` and smoothed
+published-result `fps`. Legacy `state` includes its image by default; the new
+renderer requests `includeImage:false` to avoid duplicate encoding/transfers.

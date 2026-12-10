@@ -3,6 +3,7 @@
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import json
+import time
 from pathlib import Path
 
 import cv2
@@ -12,12 +13,12 @@ from ament_index_python.packages import get_package_share_directory
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, DurabilityPolicy, qos_profile_sensor_data
 from rebotarm_apriltag_msgs.msg import AprilTagFrame
-from rebotarm_msgs.msg import ObjectDetection, ObjectDetectionFrame
-from sensor_msgs.msg import Image
+from rebotarm_msgs.msg import ObjectDetection, ObjectDetectionFrame, CameraConfiguration
+from sensor_msgs.msg import Image, CompressedImage
 from std_msgs.msg import String
 from std_srvs.srv import SetBool
 from robotending_core.vision.yolo import YoloDetector
-from .cameras import camera_frame_id
+from robotending_core.vision.annotation import annotate, jpeg_preview
 
 
 class YoloNode(Node):
@@ -28,6 +29,8 @@ class YoloNode(Node):
         self.names = Path(self.declare_parameter("names", str(models / "coco.names.json")).value)
         self.enabled = self.declare_parameter("enabled", True).value
         self.detector = None
+        self.size, self.loaded_size = 320, None
+        self.fps, self.last_output = 0., 0.
         self.latest = self.job = None
         self.generation = 0
         self.source = ""
@@ -36,9 +39,10 @@ class YoloNode(Node):
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="yolo")
         self.outputs = self.create_publisher(ObjectDetectionFrame, "/rebotarm/yolo/detections", qos_profile_sensor_data)
         self.preview = self.create_publisher(Image, "/rebotarm/yolo/image", qos_profile_sensor_data)
+        self.compressed = self.create_publisher(CompressedImage, "/rebotarm/yolo/image/compressed", qos_profile_sensor_data)
         retained = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.status = self.create_publisher(String, "/rebotarm/yolo/status", retained)
-        self.create_subscription(String, "/rebotarm/camera/selected", self.on_selection, retained)
+        self.create_subscription(CameraConfiguration, "/rebotarm/camera/configuration", self.on_selection, retained)
         self.create_subscription(Image, "/rebotarm/camera/image_raw", self.on_image, qos_profile_sensor_data)
         self.create_subscription(AprilTagFrame, "/rebotarm/apriltag/detections", self.on_tags, qos_profile_sensor_data)
         self.create_service(SetBool, "/rebotarm/yolo/enable", self.on_enable)
@@ -48,12 +52,15 @@ class YoloNode(Node):
 
     def publish_status(self):
         self.status.publish(String(data=json.dumps({"model": self.model.name, "enabled": bool(self.enabled),
-            "ready": self.detector is not None, "error": self.error}, ensure_ascii=False)))
+            "ready": self.detector is not None and self.loaded_size == self.size,
+            "inferenceSize": self.size, "fps": round(self.fps, 1), "error": self.error}, ensure_ascii=False)))
 
     def on_selection(self, message):
         self.generation += 1
-        self.source = camera_frame_id(message.data)
-        self.selected_at = self.get_clock().now().nanoseconds
+        self.source = message.header.frame_id
+        self.selected_at = self.key(message.header)
+        self.size = message.resolution.inference_size or 320
+        self.fps, self.last_output = 0., 0.
         self.latest = None
         self.tags.clear()
 
@@ -81,10 +88,12 @@ class YoloNode(Node):
         response.success, response.message = True, "YOLO 已开启" if self.enabled else "YOLO 已关闭"
         return response
 
-    def infer(self, message):
-        if self.detector is None:
+    def infer(self, message, size):
+        if self.detector is None or self.loaded_size != size:
             cv2.setNumThreads(2)
-            self.detector = YoloDetector(self.model, self.names)
+            model = self.model if size == 640 else self.model.with_name(f"{self.model.stem}-{size}{self.model.suffix}")
+            self.detector = YoloDetector(model, self.names, size=size)
+            self.loaded_size = size
         rows = np.frombuffer(bytes(message.data), np.uint8).reshape(message.height, message.step)
         pixels = rows[:, :message.width * 3].reshape(message.height, message.width, 3).copy()
         return pixels, self.detector.detect(pixels)
@@ -104,25 +113,26 @@ class YoloNode(Node):
             self.publish_status()
         if self.enabled and self.job is None and self.latest is not None:
             message, self.latest = self.latest, None
-            self.job = (self.worker.submit(self.infer, message), self.generation, message)
+            self.job = (self.worker.submit(self.infer, message, self.size), self.generation, message)
 
     def publish(self, message, pixels, detections):
         self.outputs.publish(ObjectDetectionFrame(header=message.header, model=self.model.name,
             image_width=message.width, image_height=message.height,
             detections=[ObjectDetection(**item) for item in detections]))
-        for item in detections:
-            x, y, w, h = (round(item[key]) for key in ("x", "y", "width", "height"))
-            cv2.rectangle(pixels, (x, y), (x + w, y + h), (255, 160, 40), 2)
-            cv2.putText(pixels, f"{item['label']} {item['confidence']:.0%}", (x, max(18, y - 5)), cv2.FONT_HERSHEY_SIMPLEX, .5, (255, 160, 40), 1)
-        tags = self.tags.get(self.key(message.header))
-        if tags is not None:
-            for tag in tags.detections:
-                if tag.id not in (0, 2): continue
-                points = np.array([(point.x, point.y) for point in tag.corners], dtype=np.int32)
-                cv2.polylines(pixels, [points], True, (80, 240, 100), 2)
-                cv2.putText(pixels, f"Tag {tag.id}", (int(tag.center.x), int(tag.center.y)), cv2.FONT_HERSHEY_SIMPLEX, .65, (80, 240, 100), 2)
-        self.preview.publish(Image(header=message.header, encoding="bgr8", height=message.height,
-            width=message.width, step=message.width * 3, data=pixels.tobytes()))
+        now = time.monotonic()
+        if self.last_output:
+            rate = 1 / (now - self.last_output)
+            self.fps = .8 * self.fps + .2 * rate if self.fps else rate
+        self.last_output = now
+        frame = self.tags.get(self.key(message.header))
+        tags = [{"id": tag.id, "corners": [(point.x, point.y) for point in tag.corners]}
+                for tag in frame.detections] if frame is not None else []
+        pixels = annotate(pixels, detections, tags)
+        if self.preview.get_subscription_count():
+            self.preview.publish(Image(header=message.header, encoding="bgr8", height=message.height,
+                width=message.width, step=message.width * 3, data=pixels.tobytes()))
+        if self.compressed.get_subscription_count():
+            self.compressed.publish(CompressedImage(header=message.header, format="jpeg", data=jpeg_preview(pixels)))
 
     def close(self):
         self.worker.shutdown(wait=True, cancel_futures=True)

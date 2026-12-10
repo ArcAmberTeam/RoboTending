@@ -118,6 +118,6 @@ python3 -m pytest ros/src/robotending/test/test_snapshot.py ros/src/robotending/
 
 ## 摄像头与检测
 
-CAN 下方的摄像头列表来自 ROS 对 Ubuntu V4L2 的枚举。选择后，ROS 释放旧设备并打开新设备，同一图像源同时进入 AprilTag 解码和 YOLO11n 检测；切换时清除旧画面与结果。前端显示实时画面、ROS/YOLO 状态及 AprilTag 0、2 的检测状态。所用 Tag 编码沿用站点配置，默认 25h9。模型随安装包提供，无需启动时下载。
+CAN 下方的摄像头列表来自 ROS 对 Ubuntu V4L2 的枚举。选择后，ROS 释放旧设备并打开新设备，同一图像源同时进入 AprilTag 解码和 YOLO11n 检测；切换时清除旧画面与结果。前端显示 ROS 带框画面，物体为红框、AprilTag 0、2 为绿框，不显示物体类别。摄像头选择框下只有分辨率下拉框，选项由设备能力生成（480p/720p/1080p），同步调整采集和 YOLO 推理尺寸。右上角 FPS 统计最近一秒实际加载的不同画面；图像独立于关节状态轮询。所用 Tag 编码沿用站点配置，默认 25h9。模型随安装包提供，无需启动时下载。
 
 相机服务独立于机械臂反馈和 MoveIt；切换设备要求机械臂失能或只读。其他摄像头的识别结果仅用于预览，不能直接套用夹爪相机外参发出机械臂运动。服务、主题以及 Go/Rust CLI 请求见 [Camera API](../../ros/src/robotending/CAMERA_API.md)。安装资源路径不会再被用作可写配置目录；安装版软件零点保存在用户的 `~/.local/state/robotending`。

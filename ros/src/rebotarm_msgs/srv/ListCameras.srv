@@ -4,3 +4,6 @@ string selected_id
 bool can_select
 bool streaming
 string message
+
+rebotarm_msgs/CameraResolution[] resolutions
+rebotarm_msgs/CameraConfiguration configuration
