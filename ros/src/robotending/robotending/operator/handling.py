@@ -41,7 +41,6 @@ class Handling:
         self.camera = None
         self.running = None
         self.expect_rviz = False
-        self.action_results = {}
         root = Path(os.getenv("XDG_STATE_HOME", str(Path.home()/".local/state")))
         self.payload_file = root/"rebotarm-desktop/handling-payload.json"
         self.loaded = False
@@ -159,26 +158,30 @@ class Handling:
         token = self.run_id
         sent = client.send_goal_async(goal)
         self.pending_goals.add(sent)
+        accepted = Future(executor=self.owner.executor)
         def late(call):
             self.pending_goals.discard(call)
             try:
                 handle = call.result()
+                result = None
                 if handle.accepted:
                     self.handles.append(handle)
                     result = handle.get_result_async()
-                    self.action_results[handle] = result
                     def done(_):
-                        if handle in self.handles: self.handles.remove(handle)
+                        self.handles[:] = [item for item in self.handles if item is not handle]
                     result.add_done_callback(done)
                     if self.canceled or token != self.run_id or not self.active:
                         handle.cancel_goal_async()
-            except Exception: pass
+                # Jazzy ClientGoalHandle implements equality but is unhashable.
+                # Keep the handle and its result together in this action's
+                # future, including responses arriving after cancellation.
+                accepted.set_result((handle, result))
+            except Exception as error:
+                accepted.set_exception(error)
         sent.add_done_callback(late)
-        handle = await self.wait(sent, 5)
+        handle, result = await self.wait(accepted, 5)
         if not handle.accepted: raise ValueError("驱动拒绝了取放动作")
-        result = self.action_results[handle]
         answer = await self.wait(result, seconds)
-        self.action_results.pop(handle, None)
         if answer.status != 4: raise ValueError("取放动作未成功完成")
         return answer.result
 
