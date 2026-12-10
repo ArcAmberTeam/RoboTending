@@ -6,6 +6,11 @@
 .operator-content { grid-column: 1 / -1; min-height: 0; padding: 24px; display: grid; grid-template-columns: minmax(200px, 360px) minmax(0, 1fr); align-items: stretch; gap: 24px; }
 .operator-power { display: flex; align-items: center; gap: 14px; min-height: 44px; }
 .operator-power > span { color: #344c6c; font-size: 14px; }
+.operator-home { margin-left: auto; flex-shrink: 0; border: 1px solid #12834e; border-radius: 12px; background: #159b5c; color: white; padding: 9px 15px; }
+.operator-home:hover:not(:disabled) { background: #11854e; }
+.operator-home[data-active="true"] { border-color: #bb332b; background: #d94035; }
+.operator-home:disabled { opacity: .65; }
+.operator-home[data-active="true"]:disabled { opacity: 1; }
 .operator-connections { display: grid; gap: 18px; width: 100%; max-width: 360px; align-self: flex-start; }
 .can-connection { display: grid; gap: 8px; font-size: 14px; color: #24364d; }
 .can-connection label { font-weight: 600; }

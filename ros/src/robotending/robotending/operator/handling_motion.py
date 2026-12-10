@@ -75,7 +75,7 @@ class HandlingMotion:
         return RobotState(is_diff=True, joint_state=JointState(name=names,
             position=[float(self.owner.joints[name]) for name in names]))
 
-    async def move(self, target, *, cartesian=False, base_only=False):
+    async def move(self, target, *, cartesian=False, base_only=False, interrupt=None):
         task, owner = self.task, self.owner
         start = self.q()
         if cartesian:
@@ -111,12 +111,17 @@ class HandlingMotion:
             trajectory = result.planned_trajectory.joint_trajectory
         if np.max(np.abs(self.q()-start)) > .01: raise ValueError("规划期间机械臂位置改变")
         trajectory, duration = retime(trajectory, start, owner.snapshot_limits, owner.snapshot_model, cartesian=cartesian)
-        if len(trajectory.points) < 2: return
-        result = await task.action(self.arm, FollowJointTrajectory.Goal(trajectory=trajectory), duration+12)
+        if interrupt is not None and interrupt(): return False
+        if len(trajectory.points) < 2: return True
+        result = await task.action(self.arm, FollowJointTrajectory.Goal(trajectory=trajectory), duration+12, interrupt=interrupt)
+        if result is None:
+            await task.pause(.4)
+            return False
         if result.error_code != 0: raise ValueError(f"实机轨迹执行失败：{result.error_string}")
         await task.pause(.35)
         if np.max(np.abs(self.q()-trajectory.points[-1].positions)) > math.radians(.7):
             raise ValueError("实机关节未到达规划终点")
+        return True
 
     def bounds(self, base_start=None):
         result = Constraints()

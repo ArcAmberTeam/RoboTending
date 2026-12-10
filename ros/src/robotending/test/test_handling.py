@@ -14,12 +14,12 @@ from robotending.arm.gripper import GripServo
 from robotending.operator.handling import Handling
 from robotending.operator.handling_geometry import (TAG_CAD, board_observation, board_from_record,
                                                     grip_pose, look_pose, TIP_CAD, search_from_record,
-                                                    downward_view)
+                                                    downward_view, tag_mount)
 from robotending.operator.handling_motion import retime, pose_message
 from robotending.operator.motion import ARM
 
 
-def frame():
+def frame(turns=None):
     # Oblique camera in front of the assembly: both perpendicular tags visible.
     model = SimpleNamespace(basis=np.eye(3), offset=np.zeros(3))
     camera = look_pose(np.eye(4), model)
@@ -27,7 +27,8 @@ def frame():
     corners = np.array([[-.02, .02, 0], [.02, .02, 0], [.02, -.02, 0], [-.02, -.02, 0]])
     intrinsic = np.array([[462., 0, 320], [0, 462., 240], [0, 0, 1.]])
     detections = []
-    for identifier, tag in TAG_CAD.items():
+    for identifier in TAG_CAD:
+        tag = tag_mount(identifier, (turns or {}).get(identifier, 0))
         points = corners@tag[:3, :3].T+tag[:3, 3]
         pixels = cv2.projectPoints(points, cv2.Rodrigues(transform[:3, :3])[0], transform[:3, 3], intrinsic, np.zeros(5))[0]
         detections.append(AprilTagDetection(id=identifier, size_px=60.,
@@ -37,7 +38,8 @@ def frame():
 
 def test_dual_tags_recover_assembly_not_midpoint():
     image, expected = frame()
-    measured, error = board_observation(image, 462.)
+    measured, error, turns = board_observation(image, 462.)
+    assert turns == {0: 0, 2: 0}
     np.testing.assert_allclose(measured, expected, atol=1e-6)
     assert error < .001
     for identifier in (0, 2):
@@ -50,6 +52,15 @@ def test_dual_tags_recover_assembly_not_midpoint():
     message = pose_message(target)
     assert sum(v*v for v in (message.orientation.x, message.orientation.y, message.orientation.z, message.orientation.w)) == pytest.approx(1)
 
+
+
+@pytest.mark.parametrize("turn0", range(4))
+@pytest.mark.parametrize("turn2", range(4))
+def test_printed_marker_rotations_do_not_move_cad_pad_centers(turn0, turn2):
+    image, expected = frame({0: turn0, 2: turn2})
+    measured, error, turns = board_observation(image, 462.)
+    np.testing.assert_allclose(measured, expected, atol=1e-6)
+    assert error < .001 and turns == {0: turn0, 2: turn2}
 
 @pytest.mark.parametrize("invalid", ["missing", "wrong_family", "duplicates", "wrong_size", "moved"])
 def test_rejects_bad_geometry(invalid):
@@ -177,12 +188,19 @@ def test_manual_search_aligns_raises_and_looks_down_without_initial_tags(monkeyp
         if visible_after_tilt and "searching" in calls: return board.copy()
         raise ValueError("no tags")
     task.observe = observe
+    from robotending.operator.handling_view import TagsMissing
+    async def sample(*args, **kwargs):
+        calls.append("sample")
+        if not visible_after_tilt or "searching" not in calls: raise TagsMissing("no tags")
+    async def center(*args): calls.append("center")
+    task.view = SimpleNamespace(sample=sample, center=center, search_interrupt=lambda _: lambda: False)
     hint = search_from_record(dict(source="manual-search", frame="base_link", confirmed=True,searchPoint=[.3,0,.7]))
     if visible_after_tilt:
         np.testing.assert_allclose(asyncio.run(task.find(hint)), board)
     else:
         with pytest.raises(ValueError, match="低头搜索后"): asyncio.run(task.find(hint))
-    assert calls[:4] == ["aligning","raising","observe","searching"]
+    assert calls[:5] == ["aligning", "sample", "raising", "sample", "searching"]
+    if visible_after_tilt: assert calls[-3:] == ["sample", "center", "observe"]
     assert model.camera(q)[0][2] == pytest.approx(.28)
     assert model.camera(q)[1][2,2] < 1  # Head tilted, without lowering the TCP.
 
@@ -216,6 +234,9 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
             calls.append(("grip", opening))
             if opening < .05 and not contact: raise ValueError("empty grip")
             self.task.owner.joints["finger_left"] = opening/2 if opening > .05 else .020
+    class View:
+        def __init__(self, task): self.task = task
+        async def approach(self, target): await self.task.motion.move(target, cartesian=True)
     class Scene:
         def __init__(self, task): pass
         def ready(self): return True
@@ -227,6 +248,7 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
         async def detach(self, *a): calls.append(("detached", None))
     monkeypatch.setattr(implementation, "HandlingMotion", Motion)
     monkeypatch.setattr(implementation, "HandlingScene", Scene)
+    monkeypatch.setattr(implementation, "HandlingView", View)
     context = rclpy.context.Context(); context.init(domain_id=189)
     node = Node("handling_test", context=context)
     executor = SingleThreadedExecutor(context=context); executor.add_node(node)
@@ -273,3 +295,21 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
             assert task.payload_file.exists()
     finally:
         task.close(); node.destroy_timer(timer); executor.shutdown(); node.destroy_node(); context.try_shutdown()
+
+
+def test_visible_but_invalid_pose_does_not_restart_downward_search():
+    import asyncio
+    task = Handling.__new__(Handling)
+    task.owner = SimpleNamespace(snapshot_model=SimpleNamespace(offset=np.zeros(3),basis=np.eye(3),
+        camera=lambda q:(np.array([.3,0,.3]),np.eye(3),None,None)),snapshot_limits=[(-3,3)]*6)
+    moves=[]
+    async def move(*args,**kwargs): moves.append(task.stage)
+    async def visible(*args,**kwargs): return object()
+    async def invalid(**kwargs): raise ValueError("已识别 AprilTag，但定位未通过：CAD 不匹配")
+    task.motion=SimpleNamespace(q=lambda:np.zeros(6),move=move)
+    task.view=SimpleNamespace(sample=visible,center=visible)
+    task.observe=invalid
+    hint=search_from_record(dict(source="manual-search",frame="base_link",confirmed=True,searchPoint=[.3,0,.7]))
+    with pytest.raises(ValueError,match="已识别 AprilTag，但定位未通过"):
+        asyncio.run(task.find(hint))
+    assert moves == ["aligning"]

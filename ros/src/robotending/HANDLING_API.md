@@ -29,7 +29,9 @@ start below. The internal begin action is not exposed by the Go HTTP allowlist.
 Canceled/expired run IDs cannot begin again. Stop is independent of the Go
 startup lock, cancels accepted and late ROS goals, requests position hold and
 never opens a held fixture. Loss of the operator heartbeat (3 seconds), camera,
-fresh joints, or expected control mode also stops the cycle. No automatic resume.
+fresh joints, or expected control mode also stops the cycle. A stopped task never
+automatically resumes. A live image edge correction is a phase of the active run,
+not a task stop or a new run.
 
 ## Geometry and requirements
 
@@ -41,7 +43,10 @@ calibration. Saved MySQL locations are rough search references (`motionReady=fal
 not executable grasp poses. The marker's Z is never interpreted as table height.
 Both 40 mm, 25h9 Tags 0 and 2 are reacquired in fresh, stationary camera frames.
 The source assembly pose is fitted jointly from all eight corners; the two Tags
-are on perpendicular faces. The grasp is not their midpoint. The selected
+are on perpendicular faces. Each printed square may be mounted at one of four
+quarter turns: all 16 combinations are fitted against unchanged CAD pad centers
+and 40 mm size, requiring an unambiguous solution and ≤1.8 px reprojection error.
+The grasp is not their midpoint. The selected
 UGREEN gripper camera must use 480p and the configured camera mounting estimate.
 Display FOV settings never change motion geometry.
 
@@ -65,9 +70,20 @@ The 14 mm locating peg must be cleared before horizontal motion.
    The observation must lie within 250 mm and 45° of the coarse XY search point.
    Previously measured Tag references retain their 35 mm reacquisition bound
    and can additionally use reachable oblique viewpoints.
-   A missing Tag or unreachable/colliding path stops the task.
+   Two fresh decoded frames interrupt the current search trajectory, then small
+   wrist corrections center the pair before localization. A decoded but invalid
+   CAD pose reports its localization error; it does not resume blind searching.
+   A missing Tag after the bounded search or an unreachable/colliding path stops
+   the task.
 3. Fully open to 57 mm, approach above the slots, descend in 5 mm segments.
-   Tag 2 remains the shelf reference when the vertical Tag 0 is occluded.
+   Both Tags remain monitored until gripping. Each approach step is at most
+   5 mm and 2°; crossing the 10% image-edge margin cancels only that trajectory.
+   The same run immediately turns toward the pair, checks collision-free motion,
+   and continues approaching after centering (5% center tolerance, ≥12% margin).
+   If a Tag has already disappeared, reverse only the last bounded step before
+   reacquiring; stale camera feedback prohibits this recovery. Corrections have
+   finite motion/progress bounds, and a final pose that cannot keep both Tags
+   visible fails explicitly instead of closing blindly.
    Live XY corrections are limited to 1.5 mm per segment and 12 mm total;
    inconsistent depth/orientation or unavailable vision stops descent. The final
    alignment must converge within 2 mm before closing.
@@ -104,3 +120,9 @@ workcell and supervised first run are necessary: monocular YOLO rectangles do
 not provide 3D obstacle geometry, and these CAD collision objects do not model
 unmeasured clutter. Hardware-free tests and planning checks cannot establish
 physical grasp success; that is verified by the operator's real fixture test.
+
+The operator state includes `returningZero` throughout mode acceptance and the
+zero-pose action. The existing `return_zero` command moves to calibrated joint
+zeros; it does not rewrite encoder zero offsets. The UI button is green while
+idle and red while that operation is pending/executing. Camera annotations keep
+objects unnamed/red and show decoded `AprilTag 0` / `AprilTag 2` in green.

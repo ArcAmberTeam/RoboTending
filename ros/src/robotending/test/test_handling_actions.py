@@ -15,7 +15,7 @@ from rclpy.task import Future
 from robotending.operator.handling import Handling
 
 
-@pytest.mark.parametrize("outcome", ["success", "reject", "abort", "cancel", "late_cancel"])
+@pytest.mark.parametrize("outcome", ["success", "reject", "abort", "cancel", "late_cancel", "visual_adjust"])
 def test_real_action_handles_finish_and_cancel_without_sticking(outcome):
     context = rclpy.context.Context()
     context.init(domain_id=186)
@@ -37,7 +37,7 @@ def test_real_action_handles_finish_and_cancel_without_sticking(outcome):
 
     async def execute(handle):
         executed.append(handle)
-        if outcome in {"cancel", "late_cancel"}:
+        if outcome in {"cancel", "late_cancel"} or (outcome == "visual_adjust" and len(executed) == 1):
             await release
             assert handle.is_cancel_requested
             handle.canceled()
@@ -69,8 +69,14 @@ def test_real_action_handles_finish_and_cancel_without_sticking(outcome):
 
     async def run():
         try:
-            return await task.action(SimpleNamespace(server_is_ready=client.server_is_ready,
-                send_goal_async=send), FollowJointTrajectory.Goal(), 2)
+            adapter = SimpleNamespace(server_is_ready=client.server_is_ready, send_goal_async=send)
+            answer = await task.action(adapter, FollowJointTrajectory.Goal(), 2,
+                interrupt=(lambda: bool(executed)) if outcome == "visual_adjust" else None)
+            if outcome == "visual_adjust":
+                assert answer is None and task.active and not task.canceled
+                # The next correction/approach action belongs to the same run.
+                answer = await task.action(adapter, FollowJointTrajectory.Goal(), 2)
+            return answer
         except Exception as error:
             if not task.canceled:
                 task.stop(str(error))
@@ -98,10 +104,15 @@ def test_real_action_handles_finish_and_cancel_without_sticking(outcome):
         if outcome == "success":
             assert task.running.result().error_code == 0
             assert not task.canceled
+        elif outcome == "visual_adjust":
+            assert task.running.result().error_code == 0
+            assert len(executed) == 2 and executed[1].status == GoalStatus.STATUS_SUCCEEDED
+            assert task.active and not task.canceled and not task.error
+            assert executed[0].status == GoalStatus.STATUS_CANCELED
         else:
             assert not task.active and task.stage == "error"
             assert "unhashable" not in task.error
-            if outcome in {"cancel", "late_cancel"}:
+            if outcome in {"cancel", "late_cancel", "visual_adjust"}:
                 assert executed and executed[0].status == GoalStatus.STATUS_CANCELED
             elif outcome == "reject":
                 assert "拒绝" in task.error

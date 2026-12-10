@@ -66,3 +66,29 @@ def test_disconnect_cancels_planned_motion():
     node.planned_motion = object()
     Operator.execute(node, {"action": "detach"})
     node.halt.assert_called_once()
+
+
+def test_return_zero_status_tracks_acceptance_execution_and_completion(monkeypatch):
+    import time
+    from types import SimpleNamespace
+    from robotending.operator import controller
+    from robotending.operator.motion import ARM
+    node=operator()
+    node.target=node.default_target
+    monkeypatch.setattr(controller,"load_target",lambda default:default)
+    node.joints_at=time.monotonic(); node.detections_at=0.
+    node.joints={name:0. for name in ARM}
+    node.mode="hold"; node.phase.return_value=("", "")
+    node.handling=SimpleNamespace(active=False,state=lambda:{"active":False})
+    node.command=node.planned_motion=None
+    assert Operator.state(node,False)["returningZero"] is False
+    Operator.execute(node,{"action":"return_zero"})
+    node.request_return_zero.assert_called_once()
+    node.command=SimpleNamespace(next_command=("return_zero",None))
+    assert Operator.state(node,False)["returningZero"] is True
+    node.command=None; node.planned_motion=SimpleNamespace(snapshot=None)
+    assert Operator.state(node,False)["returningZero"] is True
+    node.planned_motion=SimpleNamespace(snapshot=object())
+    assert Operator.state(node,False)["returningZero"] is False
+    node.planned_motion=None
+    assert Operator.state(node,False)["returningZero"] is False

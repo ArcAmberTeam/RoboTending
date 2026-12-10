@@ -99,11 +99,15 @@ def downward_view(model, start, degrees, limits):
     return min(candidates, key=lambda item: item[0])[1]
 
 
+def tag_mount(identifier, quarter_turns=0):
+    return TAG_CAD[identifier]@compose_transform(rpy=(0., 0., quarter_turns*math.pi/2))
+
+
 def board_observation(frame, focal):
     if (frame is None or not frame.frame_valid or frame.family != "25h9"
             or (frame.image_width, frame.image_height) != (640, 480)):
         raise ValueError("等待夹爪相机 480p 的 Tag 0 和 2")
-    object_points, image_points = [], []
+    image_points = []
     corners = np.array([[-.02, .02, 0], [.02, .02, 0], [.02, -.02, 0], [-.02, -.02, 0]])
     for tag_id in (0, 2):
         matches = [tag for tag in frame.detections if tag.id == tag_id]
@@ -115,23 +119,39 @@ def board_observation(frame, focal):
             raise ValueError("Tag 四角数据无效")
         if np.any(points < 3) or np.any(points > np.array([637, 477])):
             raise ValueError("Tag 靠近画面边缘")
-        object_points.extend(corners@TAG_CAD[tag_id][:3, :3].T + TAG_CAD[tag_id][:3, 3])
         image_points.extend(points)
-    objects, pixels = np.array(object_points), np.array(image_points)
+    pixels = np.array(image_points)
     intrinsic = np.array([[focal, 0, 320], [0, focal, 240], [0, 0, 1.]])
-    success, rotation, position = cv2.solvePnP(objects, pixels, intrinsic, np.zeros(5), flags=cv2.SOLVEPNP_SQPNP)
-    if not success: raise ValueError("双 Tag 定位失败")
-    rotation, position = cv2.solvePnPRefineLM(objects, pixels, intrinsic, np.zeros(5), rotation, position)
-    matrix = cv2.Rodrigues(rotation)[0]
-    camera_points = objects@matrix.T + position.reshape(3)
-    projected = cv2.projectPoints(objects, rotation, position, intrinsic, np.zeros(5))[0].reshape(-1, 2)
-    error = float(np.sqrt(np.mean(np.sum((projected-pixels)**2, axis=1))))
-    if (not np.all(np.isfinite(camera_points)) or np.min(camera_points[:, 2]) < .06
-            or np.max(camera_points[:, 2]) > .8 or error > 1.8):
-        raise ValueError("双 Tag 与夹具 CAD 几何不匹配，已停止下降")
-    pose = compose_transform()
-    pose[:3, :3], pose[:3, 3] = matrix, position.reshape(3)
-    return pose, error
+    candidates = []
+    # Decoded corner order follows the printed marker, which may be rotated on
+    # its square CAD pad. Fit only the 16 discrete mounting choices; never move
+    # pad centers, change Tag size, or relax the physical reprojection bound.
+    for turn0 in range(4):
+        for turn2 in range(4):
+            turns = {0: turn0, 2: turn2}
+            objects = np.concatenate([corners@tag_mount(i, turns[i])[:3, :3].T+TAG_CAD[i][:3, 3] for i in (0, 2)])
+            try:
+                success, rotation, position = cv2.solvePnP(objects, pixels, intrinsic, np.zeros(5), flags=cv2.SOLVEPNP_SQPNP)
+                if not success: continue
+                rotation, position = cv2.solvePnPRefineLM(objects, pixels, intrinsic, np.zeros(5), rotation, position)
+                matrix = cv2.Rodrigues(rotation)[0]
+                camera_points = objects@matrix.T+position.reshape(3)
+                if (not np.all(np.isfinite(camera_points)) or np.min(camera_points[:, 2]) < .06
+                        or np.max(camera_points[:, 2]) > .8): continue
+                projected = cv2.projectPoints(objects, rotation, position, intrinsic, np.zeros(5))[0].reshape(-1, 2)
+                error = float(np.sqrt(np.mean(np.sum((projected-pixels)**2, axis=1))))
+                pose = compose_transform()
+                pose[:3, :3], pose[:3, 3] = matrix, position.reshape(3)
+                candidates.append((error, pose, turns))
+            except cv2.error: continue
+    candidates.sort(key=lambda item: item[0])
+    if not candidates: raise ValueError("双 Tag 定位未通过正深度检查")
+    error, pose, turns = candidates[0]
+    if error > 1.8:
+        raise ValueError(f"双 Tag 与夹具 CAD 几何不匹配（重投影误差 {error:.2f} px，上限 1.8 px）")
+    if len(candidates) > 1 and candidates[1][0]-error < .5:
+        raise ValueError("双 Tag 安装方向存在歧义，请调整观察角度")
+    return pose, error, turns
 
 
 def look_pose(board, model, elevation=.18, distance=.10, inverted=False):

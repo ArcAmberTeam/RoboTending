@@ -24,6 +24,7 @@ from robotending.approach.snapshot_approach import camera_model
 from robotending.operator.handling_geometry import grip_pose, inverse, tcp, downward_view
 from robotending.operator.handling_motion import pose_message
 from robotending.operator.handling_scene import HandlingScene
+from robotending.operator.handling_view import TagView, center_pose
 from robotending_core.arm.robot_model import compose_transform
 
 
@@ -96,6 +97,16 @@ def test_cad_scene_attachment_and_complete_insertion(tmp_path):
             assert answer.fraction > .999 and answer.error_code.val == 1, (angle,answer.fraction)
             q=np.array(answer.solution.joint_trajectory.points[-1].positions)
             assert np.linalg.norm(tcp(model,q)[0][:3,3]-raised[:3,3]) < .001
+        # An edge correction rotates toward the detected pair at a fixed TCP.
+        # Verify the actual URDF/MoveIt can execute the bounded correction.
+        view = TagView(np.array([[244.,44.],[296.,85.],[264.,128.],[314.,172.]]),640,480,1)
+        correction = center_pose(model,q,view,462.,degrees=2.)
+        request.start_state=RobotState(is_diff=True,joint_state=state())
+        request.waypoints=[pose_message(correction)]
+        answer=result(cartesian.call_async(request))
+        assert answer.fraction > .999 and answer.error_code.val == 1, ("center",answer.fraction)
+        q=np.array(answer.solution.joint_trajectory.points[-1].positions)
+        assert np.linalg.norm(tcp(model,q)[0][:3,3]-raised[:3,3]) < .001
         board = compose_transform((.25, 0, 0), (0, 0, math.pi / 2))
         result(executor.create_task(scene.setup(board)), 15)
         far = board.copy(); far[0, 3] = 2.

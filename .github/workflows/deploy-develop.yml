@@ -91,7 +91,7 @@ jobs:
           python3 -m pip install --disable-pip-version-check --target "$site" --only-binary=:all: --no-deps motorbridge==0.5.6 motorbridge-smart-servo==0.0.4 opencv-contrib-python-headless==4.11.0.86
           python3 -c 'from robotending_core.vision.vision_camera import create_detector; create_detector("36h11")'
           python3 -m unittest discover -s rebotarm_ros2_mvp/tests -v
-          python3 -m pytest ros/src/robotending/test/test_operator_requests.py ros/src/robotending/test/test_snapshot.py ros/src/robotending/test/test_locations.py ros/src/robotending/test/test_handling.py ros/src/robotending/test/test_handling_actions.py
+          python3 -m pytest ros/src/robotending/test/test_operator_requests.py ros/src/robotending/test/test_snapshot.py ros/src/robotending/test/test_locations.py ros/src/robotending/test/test_handling.py ros/src/robotending/test/test_handling_actions.py ros/src/robotending/test/test_handling_view.py
           ROS_DOMAIN_ID=187 ROS_LOCALHOST_ONLY=1 ROBOTENDING_TEST_MOVEIT=1 python3 -m pytest ros/src/robotending/test/test_handling_scene.py
           python3 -m pytest ros/src/robotending/test/test_can_inventory.py ros/src/robotending/test/test_can_services.py ros/src/robotending/test/test_can_ros.py
           python3 -m pytest ros/src/robotending/test/test_camera_inventory.py ros/src/robotending/test/test_vision_ros.py ros/src/robotending/test/test_enable_diagnostics.py src/robotending_core/test/test_station_paths.py src/robotending_core/test/test_yolo.py

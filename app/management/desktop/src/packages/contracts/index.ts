@@ -143,6 +143,7 @@ export interface OperatorRequest {
   yMm?: number;
 }
 export interface OperatorState {
+  returningZero?: boolean;
   handling?: HandlingState;
   mode: string;
   modeLabel: string;

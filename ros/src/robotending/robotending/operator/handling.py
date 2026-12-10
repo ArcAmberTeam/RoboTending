@@ -18,10 +18,11 @@ from rclpy.task import Future
 from std_srvs.srv import SetBool
 from robotending_core.vision.target_tag import TargetTag
 from .motion import ARM, tag_observation
-from .handling_geometry import (TAG_CAD, LIFT, RETRACT, search_from_record, downward_view,
+from .handling_geometry import (TAG_CAD, LIFT, RETRACT, search_from_record, downward_view, tag_mount,
                                 board_observation, grip_pose, look_pose, tcp, inverse)
 from .handling_motion import HandlingMotion
 from .handling_scene import HandlingScene
+from .handling_view import HandlingView, TagsMissing
 
 
 KINDS = {"pickup_test": ("fixture", "fixture"), "collect": ("fixture", "output_tray"),
@@ -32,6 +33,8 @@ class Handling:
     def __init__(self, owner):
         self.owner = owner
         self.motion, self.scene = HandlingMotion(self), HandlingScene(self)
+        self.view = HandlingView(self)
+        self.tag_turns = None
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="handling-geometry")
         self.active = self.canceled = False
         self.kind = self.stage = self.label = self.error = self.run_id = ""
@@ -82,6 +85,7 @@ class Handling:
         self.active, self.canceled, self.error, self.loaded = True, False, "", False
         self.expect_rviz = False
         self.running = None
+        self.tag_turns = None
         self.prepared_at = time.monotonic()
         self.camera = self.configuration()
         self.set_stage("preparing", "准备取放服务")
@@ -153,7 +157,7 @@ class Handling:
     async def compute(self, operation, *args):
         return await self.wait(self.worker.submit(operation, *args), 20)
 
-    async def action(self, client, goal, seconds):
+    async def action(self, client, goal, seconds, *, interrupt=None):
         if not client.server_is_ready(): raise ValueError("动作服务尚未连接")
         token = self.run_id
         sent = client.send_goal_async(goal)
@@ -181,7 +185,21 @@ class Handling:
         sent.add_done_callback(late)
         handle, result = await self.wait(accepted, 5)
         if not handle.accepted: raise ValueError("驱动拒绝了取放动作")
+        interrupted = False
+        if interrupt is not None:
+            deadline = time.monotonic()+seconds
+            while not result.done():
+                if interrupt():
+                    cancellation = await self.wait(handle.cancel_goal_async(), 2)
+                    interrupted = bool(cancellation.goals_canceling)
+                    if not interrupted and not result.done():
+                        raise ValueError("视觉停止请求未被驱动确认")
+                    seconds = 5
+                    break
+                if time.monotonic() >= deadline: raise TimeoutError("取放动作响应超时")
+                await self.pause(.04)
         answer = await self.wait(result, seconds)
+        if interrupted and answer.status == 5: return None
         if answer.status != 4: raise ValueError("取放动作未成功完成")
         return answer.result
 
@@ -208,6 +226,8 @@ class Handling:
     async def observe(self, *, pair=True, timeout=3):
         end, samples, previous_stamp = time.monotonic()+timeout, [], None
         last_error = "未检测到对应 AprilTag"
+        decoded = False
+        mounting = None
         while time.monotonic() < end:
             await self.pause(.08)
             o, frame = self.owner, self.owner.vision.tags
@@ -216,6 +236,9 @@ class Handling:
             if stamp == previous_stamp: continue
             previous_stamp = stamp
             try:
+                if not self.view.seen((0, 2) if pair else (2,)):
+                    raise TagsMissing("等待完整的 AprilTag 0/2" if pair else "等待完整的 AprilTag 2")
+                decoded = True
                 observed_at = o.recent_stamp(frame.header.stamp)
                 history = [(t, q) for t, q in o.joint_history if time.monotonic()-.4 <= t]
                 if len(history) < 3 or np.max(np.ptp([q for _, q in history], axis=0)) > math.radians(.15):
@@ -223,27 +246,42 @@ class Handling:
                 at, joints = min(history, key=lambda item: abs(item[0]-observed_at))
                 if abs(at-observed_at) > .08: raise ValueError("图像与关节反馈时间不一致")
                 if pair:
-                    relative, _ = board_observation(frame, o.focal)
+                    relative, _, turns = board_observation(frame, o.focal)
                 else:
+                    if self.tag_turns is None: raise ValueError("请先通过双 Tag 确认标记安装方向")
                     rotation, position, _ = tag_observation(frame, TargetTag("25h9", 2), at, 40., o.focal)
                     relative = np.eye(4); relative[:3, :3], relative[:3, 3] = rotation, position
-                    relative = relative@np.linalg.inv(TAG_CAD[2])
+                    relative = relative@np.linalg.inv(tag_mount(2, self.tag_turns[2]))
+                    turns = self.tag_turns
                 camera, basis, _, _ = o.snapshot_model.camera(joints)
                 base = np.eye(4); base[:3, :3], base[:3, 3] = basis, camera
                 board = base@relative
-                if board[2, 2] < .985: raise ValueError("底座姿态与水平桌面不一致")
+                if board[2, 2] < .985:
+                    angle = math.degrees(math.acos(float(np.clip(board[2, 2], -1, 1))))
+                    raise ValueError(f"底座姿态与水平桌面不一致（倾角 {angle:.1f}°），请检查相机标定")
                 if samples and (np.linalg.norm(board[:3, 3]-samples[0][:3, 3]) > .003
-                        or np.linalg.norm(cv2.Rodrigues(board[:3, :3]@samples[0][:3, :3].T)[0]) > math.radians(2)):
+                        or np.linalg.norm(cv2.Rodrigues(board[:3, :3]@samples[0][:3, :3].T)[0]) > math.radians(2)
+                        or mounting != turns):
                     samples.clear()
                     raise ValueError("Tag 定位尚未稳定")
                 samples.append(board)
-                if len(samples) >= 4: return board
+                mounting = turns
+                if len(samples) >= 4:
+                    self.tag_turns = turns
+                    return board
             except (ValueError, cv2.error) as error:
                 last_error = str(error)
                 samples.clear()
-        raise ValueError(last_error)
+        raise ValueError(f"已识别 AprilTag，但定位未通过：{last_error}" if decoded else last_error)
 
     async def find(self, approximate, *, pair=True):
+        required = (0, 2) if pair else (2,)
+        async def locate_visible():
+            try: await self.view.sample(required, timeout=.7)
+            except TagsMissing: return None
+            await self.view.center(required)
+            self.set_stage("localizing", "验证 AprilTag 定位")
+            return await self.observe(pair=pair)
         self.set_stage("aligning", "底部关节对准标点")
         q = self.motion.q()
         direction = approximate.position[:2]
@@ -259,6 +297,10 @@ class Handling:
         low, high = self.owner.snapshot_limits[0]
         if not low <= target[0] <= high: raise ValueError("标点方向超出底部关节限位")
         await self.motion.move(target, base_only=True)
+        board = await locate_visible()
+        if board is not None:
+            approximate.confirm(board)
+            return board
         self.set_stage("raising", "抬高机械臂")
         raised = tcp(self.owner.snapshot_model, self.motion.q())[0]
         if approximate.board is not None:
@@ -281,9 +323,7 @@ class Handling:
         self.set_stage("searching", "寻找 AprilTag 0 和 2" if pair else "寻找目标底座 Tag 2")
         # Existing visibility is used immediately. Looking down is a bounded
         # recovery search, not a forced vertical view of the vertical Tag 0.
-        try: board = await self.observe(pair=pair, timeout=1)
-        except ValueError:
-            board = None
+        board = await locate_visible()
         wrist_start = self.motion.q()
         for tilt in (8, 16, 24, 32, 48, 64):
             if board is not None: break
@@ -292,9 +332,8 @@ class Handling:
                 await self.compute(inverse, self.owner.snapshot_model,
                     self.motion.q(), pose, self.owner.snapshot_limits)
             except ValueError: continue
-            await self.motion.move(pose, cartesian=True)
-            try: board = await self.observe(pair=pair)
-            except ValueError: pass
+            await self.motion.move(pose, cartesian=True, interrupt=self.view.search_interrupt(required))
+            board = await locate_visible()
         # A second, bounded search uses geometry only when a complete reachable
         # pose exists. An unreachable candidate never reaches the driver.
         for elevation in (.20, .16, .12):
@@ -308,23 +347,21 @@ class Handling:
                     break
                 except ValueError: pass
             if target is None: continue
-            await self.motion.move(target)
-            try: board = await self.observe(pair=pair)
-            except ValueError: pass
+            await self.motion.move(target, interrupt=self.view.search_interrupt(required))
+            board = await locate_visible()
         if board is None: raise ValueError("低头搜索后仍未看清 AprilTag，已保持")
         approximate.confirm(board)
         return board
 
     async def descend(self, board):
-        """Small collision-checked segments, with live Tag 2 XY correction.
+        """Keep both Tags in view through bounded, collision-checked corrections.
 
-        The vertical Tag 0 becomes occluded by the tool-down camera. Its rigid
-        relation to the shelf's Tag 2 was established by the two-tag search.
-        Depth/orientation stay locked to that board; noisy PnP must not drive Z.
+        Depth/orientation stay locked to the measured board; noisy PnP does not
+        drive Z. An edge correction resumes this run before the next descent.
         """
         aligned = board.copy()
         for height in np.linspace(LIFT-.005, 0., 12):
-            observed = await self.observe(pair=False, timeout=1.5)
+            observed = await self.observe(pair=True, timeout=1.5)
             delta = observed[:3, 3]-board[:3, 3]
             turn = np.linalg.norm(cv2.Rodrigues(observed[:3, :3]@board[:3, :3].T)[0])
             if np.linalg.norm(delta[:2]) > .012 or abs(delta[2]) > .006 or turn > math.radians(3):
@@ -335,9 +372,9 @@ class Handling:
             aligned[:2, 3] += correction
             await self.scene.adjust(aligned)
             self.set_stage("descending", "对准夹持槽并下降")
-            await self.motion.move(grip_pose(aligned, float(height)), cartesian=True)
+            await self.view.approach(grip_pose(aligned, float(height)))
         # Do not close if the last visual correction has not converged.
-        observed = await self.observe(pair=False, timeout=1.5)
+        observed = await self.observe(pair=True, timeout=1.5)
         if np.linalg.norm(observed[:2, 3]-aligned[:2, 3]) > .002:
             raise ValueError("夹爪尚未对准夹持槽，已保持")
         return aligned
@@ -365,6 +402,8 @@ class Handling:
             if any(records[key].get("source") != "manual-search" and records[key].get("camera") != self.camera[0]
                     for key in {source_key, destination_key}):
                 raise ValueError("标定所用相机与当前相机不同")
+            if source_key != destination_key and np.linalg.norm(source.position[:2]-destination.position[:2]) < .14:
+                raise ValueError("源与目标底座重叠，请重新标定料盘")
             deadline = time.monotonic()+25
             while not (self.motion.ready() and self.scene.ready()):
                 if time.monotonic() >= deadline: raise ValueError("MoveIt 或夹爪动作服务未就绪")
@@ -378,12 +417,12 @@ class Handling:
                 await self.scene.setup(source.board, destination=destination.board if source_key != destination_key else None)
             else:
                 await self.scene.search()
+            source_reference = source
+            source = await self.find(source_reference)
             if source_key != destination_key:
-                if np.linalg.norm(source.position[:2]-destination.position[:2]) < .14:
-                    raise ValueError("源与目标底座重叠，请重新标定料盘")
                 destination = await self.find(destination, pair=False)
                 self.destination_clear(destination)
-            source = await self.find(source)
+                source = await self.find(source_reference)
             if source_key != destination_key and np.linalg.norm(source[:3, 3]-destination[:3, 3]) < .14:
                 raise ValueError("识别到的源与目标底座重叠，请重新标定料盘")
             await self.scene.setup(source, destination=destination if source_key != destination_key else None)
@@ -391,7 +430,7 @@ class Handling:
             self.set_stage("opening", "完全张开夹爪")
             await self.motion.grip(.057)
             self.set_stage("approaching", "移动到夹持槽上方")
-            await self.motion.move(grip_pose(source, LIFT))
+            await self.view.approach(grip_pose(source, LIFT))
             source = await self.descend(source)
             if source_key == destination_key: destination = source.copy()
             self.set_stage("gripping", "夹紧夹具")

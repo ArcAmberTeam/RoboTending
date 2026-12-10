@@ -198,6 +198,9 @@ class Operator(Monitor):
             "mode": self.mode, "modeLabel": MODES.get(self.mode, "等待驱动连接"),
             "phase": phase, "phaseColor": phase_color, "notice": self.notice, "noticeColor": self.notice_color,
             "busy": busy, "allowed": allowed, "feedback": feedback,
+            "returningZero": bool((self.planned_motion is not None and self.planned_motion.snapshot is None)
+                or (self.command is not None and self.command.next_command is not None
+                    and self.command.next_command[0] == "return_zero")),
             "moveit": self.collision.service_is_ready(), "image": self.camera(now) if include_image else None,
             "vision": self.vision.state(),
             "handling": self.handling.state(),
