@@ -1,0 +1,87 @@
+"""Typed camera RPC and selected-source isolation without opening hardware."""
+import time
+import rclpy
+from rclpy.node import Node
+from rclpy.executors import SingleThreadedExecutor
+from rebotarm_msgs.msg import CameraDevice
+from rebotarm_msgs.srv import ListCameras, SelectCamera
+from sensor_msgs.msg import Image
+from std_msgs.msg import String
+from robotending.operator.vision_client import VisionClient
+from robotending.vision import camera_frame_id
+from robotending.operator.controller import Operator
+from unittest.mock import Mock
+
+
+def test_camera_rpc_and_old_camera_frames_are_discarded():
+    context = rclpy.Context()
+    rclpy.init(context=context, domain_id=228)
+    owner = Node("vision_test_owner", context=context)
+    server = Node("vision_test_server", context=context)
+    executor = SingleThreadedExecutor(context=context)
+    executor.add_node(owner)
+    executor.add_node(server)
+    client = VisionClient(owner, domain_id=228)
+    selected = "/dev/video0"
+    def listing(_, response):
+        response.cameras = [CameraDevice(id=selected, endpoint=selected, name="Test camera", available=True)]
+        response.selected_id, response.can_select = selected, True
+        return response
+    def select(request, response):
+        response.success = request.id in ("/dev/video0", "/dev/video2")
+        response.selected_id = request.id if response.success else selected
+        response.message = "camera unplugged"
+        return response
+    server.create_service(ListCameras, "/rebotarm/camera/list", listing)
+    server.create_service(SelectCamera, "/rebotarm/camera/select", select)
+    try:
+        assert client.clients["camera_list"].wait_for_service(timeout_sec=5)
+        assert client.clients["camera_select"].wait_for_service(timeout_sec=5)
+        for request in ({"action": "camera_list"}, {"action": "camera_select", "camera": "/dev/video2"},
+                        {"action": "camera_select", "camera": "/dev/gone"}):
+            call = client.request(request)
+            deadline = time.monotonic() + 4
+            while not call.done() and time.monotonic() < deadline:
+                executor.spin_once(timeout_sec=.01)
+                client.poll()
+            assert call.done()
+            if request.get("camera") == "/dev/gone":
+                assert "unplugged" in str(call.exception())
+            elif request["action"] == "camera_list":
+                assert call.result()["cameras"][0]["id"] == selected
+            else:
+                assert call.result()["selected"] == "/dev/video2"
+        image = Image(encoding="bgr8", width=1, height=1, step=3, data=b'\0\0\0')
+        image.header.frame_id = camera_frame_id("/dev/video2")
+        image.header.stamp = server.get_clock().now().to_msg()
+        client.on_image("camera", image)
+        assert client.image() is image
+        client.on_selection(String(data="/dev/video0"))
+        client.on_image("camera", image)
+        assert client.image() is None
+        assert client.state()["tagIds"] == []
+        image.header.frame_id = camera_frame_id("/dev/video0")
+        client.on_image("camera", image)  # Same source name with a pre-switch timestamp.
+        assert client.image() is None
+        image.header.stamp = server.get_clock().now().to_msg()
+        client.on_image("camera", image)
+        assert client.image() is image
+    finally:
+        client.close()
+        executor.shutdown()
+        server.destroy_node()
+        owner.destroy_node()
+        context.shutdown()
+
+
+def test_annotated_image_replaces_fallback_with_the_same_capture_stamp():
+    camera = Image(encoding="bgr8", width=32, height=32, step=96, data=bytes(32*32*3))
+    annotated = Image(encoding="bgr8", width=32, height=32, step=96, data=bytes([255])*(32*32*3))
+    camera.header.stamp.sec = annotated.header.stamp.sec = 10
+    node = Mock(preview_key=None, preview=None)
+    node.vision.image.return_value = camera
+    original = Operator.camera(node, 0.)
+    node.vision.image.return_value = annotated
+    updated = Operator.camera(node, 0.)
+    assert original and updated and original != updated
+    assert Operator.camera(node, 0.) == updated

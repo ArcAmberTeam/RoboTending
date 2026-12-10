@@ -7,7 +7,12 @@ from pathlib import Path
 def legacy_workspace():
     configured = os.getenv("ROBOTENDING_LEGACY_WORKSPACE")
     if configured:
-        return Path(configured).expanduser()
+        workspace = Path(configured).expanduser()
+        # Management also uses this variable to locate installed launchers.
+        # An ament share directory contains resources, never writable settings.
+        if workspace.name == "launchers" and (workspace.parent / "package.xml").is_file():
+            return None
+        return workspace
     # A checkout or a local colcon install may still have the deployed settings.
     for parent in Path(__file__).resolve().parents:
         old = parent / "rebotarm_ros2_mvp"

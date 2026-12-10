@@ -5,6 +5,7 @@ import { NoticeDialog, type Notice } from "../../ui/notice-dialog";
 import { Switch } from "../../ui/switch";
 import "./operator.css";
 import { CanConnection } from "./CanConnection";
+import { CameraConnection } from "./CameraConnection";
 
 const RobotViewport = lazy(() => import("./RobotViewport").then((module) => ({ default: module.RobotViewport })));
 const enabledModes = new Set(["hold", "rviz", "tag", "tag_approach", "arm102"]);
@@ -17,6 +18,7 @@ export function Operator({ api }: { api: ManagerAPI }) {
   const [pending, setPending] = useState<"enable" | "disable">();
   const [enabled, setEnabled] = useState(false);
   const [selectingCan, setSelectingCan] = useState(false);
+  const [selectingCamera, setSelectingCamera] = useState(false);
   const [notices, setNotices] = useState<Notice[]>([]);
   const powerInFlight = useRef(false);
   const powerRevision = useRef(0);
@@ -114,7 +116,7 @@ export function Operator({ api }: { api: ManagerAPI }) {
       </header>
       <div className="viewport-stage camera-stage">
         {state?.image
-          ? <img src={state.image} alt="夹爪相机实时画面" />
+          ? <img src={state.image} alt="所选摄像头实时画面" />
           : <div className="viewport-message" role="status">等待相机画面</div>}
       </div>
     </section>
@@ -125,12 +127,14 @@ export function Operator({ api }: { api: ManagerAPI }) {
       <div className="operator-connections" aria-label="连接列表">
         <div className="operator-power">
           <Switch aria-label="机械臂使能" aria-describedby="arm-power-status" checked={enabled}
-            disabled={Boolean(connecting || pending || selectingCan || state?.busy)} aria-busy={Boolean(connecting || pending)}
+            disabled={Boolean(connecting || pending || selectingCan || selectingCamera || state?.busy)} aria-busy={Boolean(connecting || pending)}
             onCheckedChange={(checked) => void setPower(checked)} />
           <span id="arm-power-status" role="status">{powerLabel}</span>
         </div>
-        <CanConnection api={api} locked={Boolean(connecting || pending || state?.busy)}
+        <CanConnection api={api} locked={Boolean(connecting || pending || selectingCamera || state?.busy)}
           onBusy={setSelectingCan} onError={report} />
+        <CameraConnection api={api} waiting={connecting} locked={Boolean(pending || selectingCan || state?.busy)}
+          vision={state?.vision} onBusy={setSelectingCamera} onError={report} />
       </div>
     </Card>
     <NoticeDialog notice={notices[0]} onClose={() => setNotices((previous) => previous.slice(1))} />

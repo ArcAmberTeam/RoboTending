@@ -52,3 +52,9 @@ Font provenance lives beside each font in `ui/lib/fonts`; OFL licenses live in
 assets from `src/robotending_core/robotending_core/arm/assets/B601-DM` into the
 ignored `desktop/public/robot` directory. Vite packages these local assets for
 both browser and Electron; edit the canonical model rather than these copies.
+
+The private camera component follows the CAN selector and uses CameraState /
+VisionState contracts through ManagerAPI. ROS owns V4L2 and the single capture
+stream; the operator bridges domain 42 vision data to its domain 43 gateway.
+Go serializes camera changes and starts vision through Rust, independently of
+arm feedback. YOLO inference stays behind the core vision algorithm interface.

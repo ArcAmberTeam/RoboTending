@@ -67,10 +67,20 @@ fn rejects_unlisted_operator_actions_before_connecting() {
 
 #[test]
 fn can_actions_use_the_same_ros_socket_and_preserve_selection() {
-    for (index, action) in ["can_list", "can_select"].iter().enumerate() {
+    for (index, action) in [
+        "can_list",
+        "can_select",
+        "camera_list",
+        "camera_select",
+        "vision_state",
+        "yolo_enable",
+    ]
+    .iter()
+    .enumerate()
+    {
         let path = std::env::temp_dir().join(format!("rt-can-{}-{index}.sock", std::process::id()));
         let listener = UnixListener::bind(&path).unwrap();
-        let request = serde_json::json!({"action": action, "interface": "socketcan:can0"});
+        let request = serde_json::json!({"action": action, "interface": "socketcan:can0", "camera": "/dev/video0", "enabled": true});
         let expected = request.clone();
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();

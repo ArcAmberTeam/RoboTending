@@ -263,6 +263,10 @@ class Monitor(Node):
             self.joint_history.append((self.joints_at, np.array([positions[n] for n in ARM])))
 
     def on_frame(self, message):
+        if message.header.frame_id != "gripper_camera_optical_frame":
+            self.detections = None
+            self.detections_at = -math.inf
+            return
         self.detections = message
         self.detections_at = self.recent_stamp(message.header.stamp)
 

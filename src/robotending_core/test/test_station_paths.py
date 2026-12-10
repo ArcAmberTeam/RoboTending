@@ -10,6 +10,19 @@ from robotending_core.vision import target_tag
 
 
 class StationPathTest(unittest.TestCase):
+    def test_installed_launchers_do_not_receive_machine_settings(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            launchers = root / "share/robotending/launchers"
+            launchers.mkdir(parents=True)
+            (launchers.parent / "package.xml").write_text("<package/>")
+            with patch.dict(os.environ, {
+                "ROBOTENDING_LEGACY_WORKSPACE": str(launchers),
+                "XDG_STATE_HOME": str(root / "state"),
+            }, clear=True):
+                self.assertEqual(state_directory(), root / "state/robotending")
+                self.assertEqual(calibration_directory(), root / "state/robotending/config")
+
     def test_existing_station_uses_the_original_calibration_and_target(self):
         with TemporaryDirectory() as directory:
             old = Path(directory) / "rebotarm_ros2_mvp"

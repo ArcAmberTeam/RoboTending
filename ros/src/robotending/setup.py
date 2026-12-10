@@ -17,6 +17,7 @@ setup(
         ("share/ament_index/resource_index/packages", ["resource/robotending"]),
         ("share/robotending", ["package.xml"]),
         ("share/robotending/config", ["robotending/approach/real-tag-params.yaml"]),
+        ("share/robotending/models", sorted(glob("models/*"))),
         ("share/robotending/launchers", sorted(glob("launchers/*.sh") + glob("launchers/*.py"))),
         ("share/robotending/desktop", sorted(glob("desktop/*.desktop"))),
     ],
@@ -26,6 +27,7 @@ setup(
         "console_scripts": [
             "operator_gateway = robotending.operator:main",
             "apriltag_node = robotending.vision.apriltag_node:main",
+            "yolo_node = robotending.vision.yolo_node:main",
             "control_mode = robotending.simulation.control_mode:main",
             "leader_bridge = robotending.teleop.leader_bridge:main",
             "real_arm = robotending.arm.real_arm:main",

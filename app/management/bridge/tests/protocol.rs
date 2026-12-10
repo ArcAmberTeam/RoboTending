@@ -57,6 +57,8 @@ fn connection_prepares_only_the_selected_workspace_and_propagates_failure() {
         ("connect", "real-connect", "17"),
         ("observe", "real-monitor", "0"),
         ("observe", "real-monitor", "17"),
+        ("vision", "vision", "0"),
+        ("vision", "vision", "17"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_rt-system-bridge"))
             .env("ROBOTENDING_LEGACY_WORKSPACE", &directory)

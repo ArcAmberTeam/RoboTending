@@ -24,12 +24,14 @@ from robotending_core.vision.target_tag import TARGET_EDIT_MODES, TargetTag, loa
 from .motion import (ACTIVE, AMBER, ARM, ARM102_PHASES, CYAN, DETOUR_REASONS,
                      FEEDBACK_REASONS, MODES, MUTED, PHASES, RED, TRACKING, Monitor, tag_observation)
 from .can_client import CanClient
+from .vision_client import VisionClient
 
 
 class Operator(Monitor):
     def __init__(self):
         super().__init__()
         self.can = CanClient(self)
+        self.vision = VisionClient(self)
         self.share = Path(get_package_share_directory("robotending"))
         config = yaml.safe_load((self.share / "config/real-tag-params.yaml").read_text())["/**"]["ros__parameters"]
         description = arm_description()
@@ -80,10 +82,12 @@ class Operator(Monitor):
         }, busy
 
     def camera(self, now):
-        message = self.image
-        if message is None or now - self.image_at > .8:
+        message = self.vision.image()
+        if message is None:
             return None
-        key = (message.header.stamp.sec, message.header.stamp.nanosec)
+        # Raw/AprilTag and YOLO previews can share a capture timestamp. Cache
+        # the actual ROS message so a later annotated image replaces the fallback.
+        key = (id(message), message.header.frame_id, message.header.stamp.sec, message.header.stamp.nanosec)
         if self.preview_key == key:
             return self.preview
         channels = {"bgr8": 3, "rgb8": 3, "mono8": 1}.get(message.encoding)
@@ -183,6 +187,7 @@ class Operator(Monitor):
             "phase": phase, "phaseColor": phase_color, "notice": self.notice, "noticeColor": self.notice_color,
             "busy": busy, "allowed": allowed, "feedback": feedback,
             "moveit": self.collision.service_is_ready(), "image": self.camera(now),
+            "vision": self.vision.state(),
             "joints": [math.degrees(self.joints[name]) if feedback else None for name in ARM],
             "target": {"family": target.family, "id": target.target_id}, "detection": detection,
             "settings": {"size": self.size, "distance": self.distance, "speed": self.speed},
@@ -204,6 +209,8 @@ class Operator(Monitor):
 
     def execute(self, request):
         action = request.get("action")
+        if action in {"camera_list", "camera_select", "vision_state", "yolo_enable"}:
+            return self.vision.request(request)
         if action in {"can_list", "can_select"}:
             return self.can.request(request)
         if action == "state":
