@@ -30,8 +30,12 @@ Navigation state remains owned by `management`. The operator screen places two
 square viewports above a full-width Card with the power switch on the left.
 `ui/switch.tsx` owns the accessible controlled switch, and `ui/notice-dialog.tsx`
 owns modal error presentation. The operator owns notice queuing and confirmed
-motor state. Enable/disable use the injected `ManagerAPI.operator` entry point.
-Go serializes preparation and power commands, waits for fresh feedback, and
+motor state. On mount, the operator sends one `connect` request through
+`ManagerAPI.operator`, sharing the attempt across StrictMode effect replays.
+Go uses Rust's `observe` command to start the `real-monitor` launcher, which
+preserves existing drivers and starts a new driver read-only. It returns fresh
+joint feedback without changing motor power. Enable/disable use the same injected
+API entry point. Go serializes preparation and power commands, waits for fresh feedback, and
 returns confirmed state; disabling never starts station services. Rust owns the
 selected workspace's `real-connect` launcher and the existing ROS socket protocol.
 `ui/typography.css` registers the locally bundled Cinzel Decorative wordmark

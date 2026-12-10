@@ -11,6 +11,8 @@ const enabledModes = new Set(["hold", "rviz", "tag", "tag_approach", "arm102"]);
 export function Operator({ api }: { api: ManagerAPI }) {
   const [state, setState] = useState<OperatorState>();
   const [connectionError, setConnectionError] = useState("");
+  const [connecting, setConnecting] = useState(true);
+  const startup = useRef<{ api: ManagerAPI; result: ReturnType<ManagerAPI["operator"]> } | null>(null);
   const [pending, setPending] = useState<"enable" | "disable">();
   const [enabled, setEnabled] = useState(false);
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -31,8 +33,26 @@ export function Operator({ api }: { api: ManagerAPI }) {
     }
   }, []);
 
+  useEffect(() => {
+    let closed = false;
+    setConnecting(true);
+    // React StrictMode replays effects. Share the same connection attempt;
+    // only the current mounted effect may present its result.
+    if (startup.current?.api !== api) {
+      startup.current = { api, result: api.operator({ action: "connect" }) };
+    }
+    void startup.current.result.then((response) => {
+      if (closed) return;
+      if (!("mode" in response) || !response.feedback) throw new Error("未收到机械臂关节数据");
+      acceptState(response);
+    }).catch((error) => {
+      if (!closed) report("机械臂连接失败", error instanceof Error ? error.message : String(error));
+    }).finally(() => { if (!closed) setConnecting(false); });
+    return () => { closed = true; };
+  }, [api, acceptState, report]);
+
   const setPower = async (nextEnabled: boolean) => {
-    if (powerInFlight.current) return;
+    if (powerInFlight.current || connecting) return;
     const action = nextEnabled ? "enable" : "disable";
     powerInFlight.current = true;
     powerRevision.current++;
@@ -78,7 +98,7 @@ export function Operator({ api }: { api: ManagerAPI }) {
     return () => { closed = true; clearTimeout(timer); };
   }, [api, acceptState]);
 
-  const powerLabel = pending ? pending === "enable" ? "正在使能…" : "正在失能…"
+  const powerLabel = connecting ? "正在连接…" : pending ? pending === "enable" ? "正在使能…" : "正在失能…"
     : !state ? "未连接" : state.mode === "fault" ? "故障"
     : !state.feedback ? "反馈中断"
     : !enabledModes.has(state.mode) && !["disabled", "read_only"].includes(state.mode) ? "状态未知"
@@ -102,7 +122,7 @@ export function Operator({ api }: { api: ManagerAPI }) {
     <Card className="operator-content">
       <div className="operator-power">
         <Switch aria-label="机械臂使能" aria-describedby="arm-power-status" checked={enabled}
-          disabled={Boolean(pending || state?.busy)} aria-busy={Boolean(pending)}
+          disabled={Boolean(connecting || pending || state?.busy)} aria-busy={Boolean(connecting || pending)}
           onCheckedChange={(checked) => void setPower(checked)} />
         <span id="arm-power-status" role="status">{powerLabel}</span>
       </div>

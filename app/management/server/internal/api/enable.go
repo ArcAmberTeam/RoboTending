@@ -23,6 +23,7 @@ const (
 	awaitReady armPhase = iota
 	awaitEnabled
 	awaitDisabled
+	awaitFeedback
 )
 
 func (s armState) disabled() bool {
@@ -122,6 +123,8 @@ func (s *server) waitForArm(ctx context.Context, phase armPhase) (bridge.Reply, 
 				message = "未确认使能结果，请核对机械臂当前状态"
 			} else if phase == awaitDisabled {
 				message = "未确认失能结果，请核对机械臂当前状态"
+			} else if phase == awaitFeedback {
+				message = "未收到机械臂关节数据"
 			}
 			return bridge.Reply{}, armState{}, fmt.Errorf("%s：%s（%w）", message, detail, err)
 		}
@@ -137,20 +140,23 @@ func (s *server) waitForArm(ctx context.Context, phase armPhase) (bridge.Reply, 
 			if json.Unmarshal(reply.Data, &state) != nil || state.Mode == nil {
 				return bridge.Reply{}, state, fmt.Errorf("ROS 网关返回了无效的机械臂状态")
 			}
-			if *state.Mode == "fault" && phase != awaitDisabled {
+			if phase == awaitFeedback && state.Feedback {
+				return reply, state, nil
+			}
+			if *state.Mode == "fault" && phase != awaitDisabled && phase != awaitFeedback {
 				return bridge.Reply{}, state, fmt.Errorf("机械臂处于故障状态：%s", state.Notice)
 			}
 			if phase == awaitReady && state.Busy {
 				return bridge.Reply{}, state, fmt.Errorf("机械臂正在执行其他操作")
 			}
-			confirmed := phase != awaitDisabled && state.enabled() || phase == awaitDisabled && state.disabled()
+			confirmed := (phase == awaitReady || phase == awaitEnabled) && state.enabled() || phase == awaitDisabled && state.disabled()
 			ready := phase == awaitReady && state.Feedback && *state.Mode == "disabled" && state.Allowed["enable"]
 			if !state.Busy && (confirmed || ready) {
 				return reply, state, nil
 			}
 			if state.Notice != "" {
 				detail = state.Notice
-			} else if *state.Mode == "read_only" {
+			} else if *state.Mode == "read_only" && phase != awaitFeedback {
 				detail = "驱动仍处于只读模式，请检查驱动启动日志"
 			}
 		}

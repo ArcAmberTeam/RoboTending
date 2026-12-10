@@ -52,6 +52,11 @@ fn workspace() -> Result<PathBuf, String> {
 
 pub(super) fn execute(command: &str) -> Result<String, String> {
     match command {
+        "observe" => {
+            // Startup reads telemetry without upgrading an existing driver or
+            // arming motors. The explicit enable path remains separate.
+            run(Command::new(workspace()?.join("desktop-control.sh")).arg("real-monitor"))
+        }
         "connect" => {
             // Prepare only the gateway and disarmed driver. Optional MoveIt,
             // camera and Arm 102 processes must not gate motor enablement.

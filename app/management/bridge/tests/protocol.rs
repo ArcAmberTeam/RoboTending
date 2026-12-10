@@ -52,17 +52,25 @@ fn connection_prepares_only_the_selected_workspace_and_propagates_failure() {
     )
     .unwrap();
     fs::set_permissions(launcher, fs::Permissions::from_mode(0o700)).unwrap();
-    for exit in ["0", "17"] {
+    for (action, launcher_action, exit) in [
+        ("connect", "real-connect", "0"),
+        ("connect", "real-connect", "17"),
+        ("observe", "real-monitor", "0"),
+        ("observe", "real-monitor", "17"),
+    ] {
         let output = Command::new(env!("CARGO_BIN_EXE_rt-system-bridge"))
             .env("ROBOTENDING_LEGACY_WORKSPACE", &directory)
             .env("RT_CLI_BIN", "/must/not/start/the/whole/station")
             .env("STUB_EXIT", exit)
-            .arg("connect")
+            .arg(action)
             .output()
             .unwrap();
         let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(reply["ok"], exit == "0");
-        assert!(reply["output"].as_str().unwrap().contains("1 real-connect"));
+        assert!(reply["output"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("1 {launcher_action}")));
         if exit != "0" {
             assert!(reply["output"].as_str().unwrap().contains("17"));
         }

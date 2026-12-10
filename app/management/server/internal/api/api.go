@@ -59,7 +59,7 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch request.Action {
-	case "state", "enable", "disable", "hold", "return_zero", "snapshot", "rviz_mode", "tag", "approach", "arm102", "zero", "undo", "target", "speed", "open_rviz", "detach":
+	case "state", "connect", "enable", "disable", "hold", "return_zero", "snapshot", "rviz_mode", "tag", "approach", "arm102", "zero", "undo", "target", "speed", "open_rviz", "detach":
 	default:
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Unsupported operator action"})
 		return
@@ -72,7 +72,7 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 		defer s.busy.Store(false)
 	}
 	timeout := 6 * time.Second
-	if request.Action == "enable" {
+	if request.Action == "enable" || request.Action == "connect" {
 		timeout = 90 * time.Second
 	} else if request.Action == "disable" {
 		timeout = 20 * time.Second
@@ -80,7 +80,9 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	var reply bridge.Reply
-	if request.Action == "enable" {
+	if request.Action == "connect" {
+		reply, err = s.connect(ctx)
+	} else if request.Action == "enable" {
 		reply, err = s.enable(ctx)
 	} else if request.Action == "disable" {
 		reply, err = s.disable(ctx)
