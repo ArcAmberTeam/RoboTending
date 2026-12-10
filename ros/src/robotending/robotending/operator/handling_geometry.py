@@ -1,6 +1,7 @@
 """PickDock geometry in metres, derived from the user's FreeCAD assembly."""
 
 import math
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -47,6 +48,55 @@ def board_from_record(record):
     if board[2, 2] < .94 or not -.1 <= board[2, 3] <= .5:
         raise ValueError("标定位姿与水平底座不一致，请重新标定夹具")
     return board
+
+
+@dataclass(frozen=True)
+class SearchReference:
+    position: np.ndarray
+    board: np.ndarray | None = None
+
+    def confirm(self, observed):
+        if not -.1 <= observed[2, 3] <= .5:
+            raise ValueError("识别到的底座高度超出工位范围")
+        if self.board is not None:
+            if np.linalg.norm(observed[:3, 3]-self.position) > .035:
+                raise ValueError("实时夹具位置与保存标点相差超过 35 mm，请重新标定")
+        else:
+            actual = observed[:2, 3]
+            angle = math.atan2(actual[1], actual[0])-math.atan2(self.position[1], self.position[0])
+            angle = math.atan2(math.sin(angle), math.cos(angle))
+            if np.linalg.norm(actual-self.position[:2]) > .25 or abs(angle) > math.radians(45):
+                raise ValueError("识别到的底座不在标点附近，请调整搜索标点")
+
+
+def search_from_record(record):
+    if record.get("source") != "manual-search":
+        board = board_from_record(record)
+        return SearchReference(board[:3, 3].copy(), board)
+    position = np.asarray(record.get("searchPoint"), dtype=float)
+    if (record.get("frame") != "base_link" or not record.get("confirmed")
+            or position.shape != (3,) or not np.all(np.isfinite(position))):
+        raise ValueError("搜索标点无效，请重新标定")
+    # The stored Z is only the radar reference height, never a tabletop estimate.
+    return SearchReference(position)
+
+
+def downward_view(model, start, degrees, limits):
+    """Pitch the optical axis down while preserving the raised TCP position."""
+    pose = tcp(model, start)[0]
+    initial = model.camera(start)[1][2, 2]
+    candidates = []
+    for sign in (-1, 1):
+        q = np.array(start).copy()
+        q[3] += sign*math.radians(degrees)
+        if limits[3][0] <= q[3] <= limits[3][1]:
+            optical_z = model.camera(q)[1][2, 2]
+            if optical_z < initial-.01:
+                target = tcp(model, q)[0]
+                target[:3, 3] = pose[:3, 3]
+                candidates.append((optical_z, target))
+    if not candidates: raise ValueError("已达到低头搜索角度范围")
+    return min(candidates, key=lambda item: item[0])[1]
 
 
 def board_observation(frame, focal):

@@ -18,7 +18,7 @@ from rclpy.task import Future
 from std_srvs.srv import SetBool
 from robotending_core.vision.target_tag import TargetTag
 from .motion import ARM, tag_observation
-from .handling_geometry import (TAG_CAD, LIFT, RETRACT, board_from_record,
+from .handling_geometry import (TAG_CAD, LIFT, RETRACT, search_from_record, downward_view,
                                 board_observation, grip_pose, look_pose, tcp, inverse)
 from .handling_motion import HandlingMotion
 from .handling_scene import HandlingScene
@@ -243,7 +243,7 @@ class Handling:
     async def find(self, approximate, *, pair=True):
         self.set_stage("aligning", "底部关节对准标点")
         q = self.motion.q()
-        direction = approximate[:2, 3]
+        direction = approximate.position[:2]
         if np.linalg.norm(direction) < .12: raise ValueError("标定点离机械臂基座过近")
         # joint1 rotates about base +Z; derive the current tool radial bearing
         # from FK rather than treating a camera-relative radar angle as joint1.
@@ -258,8 +258,23 @@ class Handling:
         await self.motion.move(target, base_only=True)
         self.set_stage("raising", "抬高机械臂")
         raised = tcp(self.owner.snapshot_model, self.motion.q())[0]
-        raised[2, 3] = max(raised[2, 3], approximate[2, 3]+.24)
-        await self.motion.move(raised)
+        if approximate.board is not None:
+            raised[2, 3] = max(raised[2, 3], approximate.board[2, 3]+.24)
+            await self.motion.move(raised)
+        else:
+            # A hand-placed point supplies a bearing, not a measured table Z.
+            # Raise from actual feedback before rotating the camera downward.
+            target = None
+            for lift in (.08, .06, .04):
+                pose = raised.copy(); pose[2, 3] += lift
+                try:
+                    await self.compute(inverse, self.owner.snapshot_model,
+                        self.motion.q(), pose, self.owner.snapshot_limits)
+                    target = pose
+                    break
+                except ValueError: pass
+            if target is None: raise ValueError("当前姿态无法抬高搜索，请调整初始姿态")
+            await self.motion.move(target, cartesian=True)
         self.set_stage("searching", "寻找 AprilTag 0 和 2" if pair else "寻找目标底座 Tag 2")
         # Existing visibility is used immediately. Looking down is a bounded
         # recovery search, not a forced vertical view of the vertical Tag 0.
@@ -267,23 +282,25 @@ class Handling:
         except ValueError:
             board = None
         wrist_start = self.motion.q()
-        for tilt in (8, 16, 24, 32):
+        for tilt in (8, 16, 24, 32, 48, 64):
             if board is not None: break
-            target = wrist_start.copy()
-            target[3] += math.radians(tilt)
-            if target[3] > self.owner.snapshot_limits[3][1]: break
-            await self.motion.move(target)
+            try:
+                pose = downward_view(self.owner.snapshot_model, wrist_start, tilt, self.owner.snapshot_limits)
+                await self.compute(inverse, self.owner.snapshot_model,
+                    self.motion.q(), pose, self.owner.snapshot_limits)
+            except ValueError: continue
+            await self.motion.move(pose, cartesian=True)
             try: board = await self.observe(pair=pair)
             except ValueError: pass
         # A second, bounded search uses geometry only when a complete reachable
         # pose exists. An unreachable candidate never reaches the driver.
         for elevation in (.20, .16, .12):
-            if board is not None: break
+            if board is not None or approximate.board is None: break
             target = None
             for inverted in (False, True):
                 try:
                     target = await self.compute(inverse, self.owner.snapshot_model, self.motion.q(),
-                        look_pose(approximate, self.owner.snapshot_model, elevation=elevation, inverted=inverted),
+                        look_pose(approximate.board, self.owner.snapshot_model, elevation=elevation, inverted=inverted),
                         self.owner.snapshot_limits)
                     break
                 except ValueError: pass
@@ -292,8 +309,7 @@ class Handling:
             try: board = await self.observe(pair=pair)
             except ValueError: pass
         if board is None: raise ValueError("低头搜索后仍未看清 AprilTag，已保持")
-        if np.linalg.norm(board[:3, 3]-approximate[:3, 3]) > .035:
-            raise ValueError("实时夹具位置与保存标点相差超过 35 mm，请重新标定")
+        approximate.confirm(board)
         return board
 
     async def descend(self, board):
@@ -341,9 +357,10 @@ class Handling:
             source_key, destination_key = KINDS[self.kind]
             if source_key not in records or destination_key not in records:
                 raise ValueError("取料测试只需标定夹具；收料或上料还需标定对应料盘")
-            source = board_from_record(records[source_key])
-            destination = board_from_record(records[destination_key])
-            if any(records[key].get("camera") != self.camera[0] for key in {source_key, destination_key}):
+            source = search_from_record(records[source_key])
+            destination = search_from_record(records[destination_key])
+            if any(records[key].get("source") != "manual-search" and records[key].get("camera") != self.camera[0]
+                    for key in {source_key, destination_key}):
                 raise ValueError("标定所用相机与当前相机不同")
             deadline = time.monotonic()+25
             while not (self.motion.ready() and self.scene.ready()):
@@ -354,13 +371,18 @@ class Handling:
             await self.pause(.2)
             if self.owner.mode != "rviz": raise ValueError("未确认取放控制模式")
             self.expect_rviz = True
-            await self.scene.setup(source, destination=destination if source_key != destination_key else None)
+            if source.board is not None and destination.board is not None:
+                await self.scene.setup(source.board, destination=destination.board if source_key != destination_key else None)
+            else:
+                await self.scene.search()
             if source_key != destination_key:
-                if np.linalg.norm(source[:3, 3]-destination[:3, 3]) < .14:
+                if np.linalg.norm(source.position[:2]-destination.position[:2]) < .14:
                     raise ValueError("源与目标底座重叠，请重新标定料盘")
                 destination = await self.find(destination, pair=False)
                 self.destination_clear(destination)
             source = await self.find(source)
+            if source_key != destination_key and np.linalg.norm(source[:3, 3]-destination[:3, 3]) < .14:
+                raise ValueError("识别到的源与目标底座重叠，请重新标定料盘")
             await self.scene.setup(source, destination=destination if source_key != destination_key else None)
             if source_key == destination_key: destination = source.copy()
             self.set_stage("opening", "完全张开夹爪")

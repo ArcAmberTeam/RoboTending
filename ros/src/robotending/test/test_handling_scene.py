@@ -12,8 +12,8 @@ import pytest
 import rclpy
 import yaml
 from ament_index_python.packages import get_package_share_directory
-from moveit_msgs.msg import RobotState
-from moveit_msgs.srv import GetStateValidity, GetCartesianPath
+from moveit_msgs.msg import PlanningScene, PlanningSceneComponents, RobotState
+from moveit_msgs.srv import GetPlanningScene, GetStateValidity, GetCartesianPath
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
@@ -21,7 +21,7 @@ from std_msgs.msg import Header
 
 from robotending.arm.contract import ARM, arm_description, joint_limits
 from robotending.approach.snapshot_approach import camera_model
-from robotending.operator.handling_geometry import grip_pose, inverse
+from robotending.operator.handling_geometry import grip_pose, inverse, tcp, downward_view
 from robotending.operator.handling_motion import pose_message
 from robotending.operator.handling_scene import HandlingScene
 from robotending_core.arm.robot_model import compose_transform
@@ -75,7 +75,39 @@ def test_cad_scene_attachment_and_complete_insertion(tmp_path):
         while not scene.ready() or not validity.service_is_ready():
             assert time.monotonic() < deadline, "MoveIt unavailable"
             executor.spin_once(timeout_sec=.1)
+        # Initial camera can see no Tag: lift and pitch in place before any
+        # workpiece geometry is known. This plans paths only, with no controller.
+        q = np.radians([-.156,-.632,-.529,1.766,-1.661,-3.433])
+        for _ in range(10): executor.spin_once(timeout_sec=.04)
+        cartesian = node.create_client(GetCartesianPath, "/compute_cartesian_path")
+        raised = tcp(model,q)[0]; raised[2,3] += .08
+        request = GetCartesianPath.Request(group_name="arm",link_name="gripper_tcp",
+            start_state=RobotState(is_diff=True,joint_state=state()),waypoints=[pose_message(raised)],
+            max_step=.003,jump_threshold=2.,avoid_collisions=True)
+        request.header.frame_id="base_link"
+        answer=result(cartesian.call_async(request))
+        assert answer.fraction > .999 and answer.error_code.val == 1, ("raise",answer.fraction)
+        q = np.array(answer.solution.joint_trajectory.points[-1].positions)
+        wrist_start=q.copy()
+        for angle in (8,16,24,32,48,64):
+            request.start_state=RobotState(is_diff=True,joint_state=state())
+            request.waypoints=[pose_message(downward_view(model,wrist_start,angle,limits))]
+            answer=result(cartesian.call_async(request))
+            assert answer.fraction > .999 and answer.error_code.val == 1, (angle,answer.fraction)
+            q=np.array(answer.solution.joint_trajectory.points[-1].positions)
+            assert np.linalg.norm(tcp(model,q)[0][:3,3]-raised[:3,3]) < .001
         board = compose_transform((.25, 0, 0), (0, 0, math.pi / 2))
+        result(executor.create_task(scene.setup(board)), 15)
+        far = board.copy(); far[0, 3] = 2.
+        external = scene.body("dock", far); external.id = "external_bench"
+        diff = PlanningScene(); diff.world.collision_objects = [external]
+        result(executor.create_task(scene.submit(diff)))
+        result(executor.create_task(scene.search()))
+        current = result(scene.get.call_async(GetPlanningScene.Request(components=PlanningSceneComponents(
+            components=PlanningSceneComponents.WORLD_OBJECT_NAMES))))
+        names = {body.id for body in current.scene.world.collision_objects}
+        assert {"external_bench", "robotending_handling_table"} <= names
+        assert "robotending_handling_dock" not in names and "robotending_handling_fixture" not in names
         result(executor.create_task(scene.setup(board)), 15)
         for height in (.06, .03, 0):
             q = inverse(model, q, grip_pose(board, height), limits)

@@ -28,6 +28,7 @@ func TestCalibrationRequestsValidateAndPreserveCoordinates(t *testing.T) {
 		`{"action":"camera_view_set","camera":"/dev/video2","resolution":"480p","horizontalFovDeg":180}`,
 		`{"action":"camera_view_set","camera":"/dev/video2","resolution":"480p"}`,
 		`{"action":"calibration_preview","location":"fixture","camera":"/dev/video2","resolution":"480p"}`,
+		`{"action":"calibration_begin","location":"invalid"}`,
 		`{"action":"calibration_save","location":"fixture","draft":"bad","xMm":20,"yMm":30}`,
 		`{"action":"calibration_save","location":"fixture","draft":"00000000-0000-0000-0000-000000000000","xMm":501,"yMm":30}`,
 	} {
@@ -40,6 +41,7 @@ func TestCalibrationRequestsValidateAndPreserveCoordinates(t *testing.T) {
 	}
 	for _, input := range []string{
 		`{"action":"calibration_state"}`,
+		`{"action":"calibration_begin","location":"fixture"}`,
 		`{"action":"camera_view_set","camera":"/dev/video2","resolution":"480p","horizontalFovDeg":90}`,
 		`{"action":"calibration_preview","location":"fixture","camera":"/dev/video2","resolution":"480p","tagId":0,"family":"25h9","size":40}`,
 		`{"action":"calibration_save","location":"fixture","draft":"00000000-0000-0000-0000-000000000000","xMm":-50.5,"yMm":300}`,

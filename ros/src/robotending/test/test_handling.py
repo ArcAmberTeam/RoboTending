@@ -13,7 +13,8 @@ from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from robotending.arm.gripper import GripServo
 from robotending.operator.handling import Handling
 from robotending.operator.handling_geometry import (TAG_CAD, board_observation, board_from_record,
-                                                    grip_pose, look_pose, TIP_CAD)
+                                                    grip_pose, look_pose, TIP_CAD, search_from_record,
+                                                    downward_view)
 from robotending.operator.handling_motion import retime, pose_message
 from robotending.operator.motion import ARM
 
@@ -135,6 +136,57 @@ def test_pickup_fixture_only_requirement_is_explicit():
     assert set(KINDS["pickup_test"]) == {"fixture"}
 
 
+def test_manual_point_is_only_a_search_hint_and_accepts_measured_table_height():
+    hint = search_from_record(dict(source="manual-search", frame="base_link", confirmed=True,
+                                  searchPoint=[.3, 0., .7]))
+    assert hint.board is None
+    observed = np.eye(4); observed[0, 3] = .32
+    hint.confirm(observed)  # Stored radar Z is not a measured tabletop height.
+    observed[0, 3] = .8
+    with pytest.raises(ValueError): hint.confirm(observed)
+
+
+@pytest.mark.parametrize("visible_after_tilt", [True, False])
+def test_manual_search_aligns_raises_and_looks_down_without_initial_tags(monkeypatch, visible_after_tilt):
+    import asyncio
+    from robotending.operator import handling as implementation
+    calls = []
+    q = np.zeros(6)
+    model = SimpleNamespace(offset=np.zeros(3), basis=np.eye(3), camera=lambda joints:
+        (np.array([.3, 0., .2+joints[1]]), cv2.Rodrigues(np.array([0., joints[3], 0.]))[0], None, None))
+    def inverse(_model, start, pose, _limits):
+        result = start.copy(); result[1] = pose[2, 3]-.2
+        result[3] = cv2.Rodrigues(pose[:3, :3])[0][1, 0]
+        return result
+    monkeypatch.setattr(implementation, "inverse", inverse)
+    task = Handling.__new__(Handling)
+    task.owner = SimpleNamespace(snapshot_model=model, snapshot_limits=[(-3.,3.)]*6)
+    async def move(target, **options):
+        nonlocal q
+        calls.append(task.stage)
+        if np.shape(target) == (4,4):
+            assert options.get("cartesian")
+            q = inverse(model,q,target,None)
+        else: q = np.array(target)
+    task.motion = SimpleNamespace(q=lambda:q.copy(), move=move)
+    async def compute(operation,*args): return operation(*args)
+    task.compute = compute
+    board = np.eye(4); board[0, 3] = .3
+    async def observe(**options):
+        calls.append("observe")
+        if visible_after_tilt and "searching" in calls: return board.copy()
+        raise ValueError("no tags")
+    task.observe = observe
+    hint = search_from_record(dict(source="manual-search", frame="base_link", confirmed=True,searchPoint=[.3,0,.7]))
+    if visible_after_tilt:
+        np.testing.assert_allclose(asyncio.run(task.find(hint)), board)
+    else:
+        with pytest.raises(ValueError, match="低头搜索后"): asyncio.run(task.find(hint))
+    assert calls[:4] == ["aligning","raising","observe","searching"]
+    assert model.camera(q)[0][2] == pytest.approx(.28)
+    assert model.camera(q)[1][2,2] < 1  # Head tilted, without lowering the TCP.
+
+
 def test_losing_fixture_and_closing_to_empty_target_stops_the_cycle(tmp_path):
     task = inert_task(tmp_path)
     task.prepare({"kind": "pickup_test"})
@@ -147,7 +199,8 @@ def test_losing_fixture_and_closing_to_empty_target_stops_the_cycle(tmp_path):
 
 
 @pytest.mark.parametrize("contact", [True, False])
-def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed_contact(tmp_path, monkeypatch, contact):
+@pytest.mark.parametrize("manual", [True, False])
+def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed_contact(tmp_path, monkeypatch, contact, manual):
     import rclpy
     from rclpy.node import Node
     from rclpy.executors import SingleThreadedExecutor
@@ -167,6 +220,7 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
         def __init__(self, task): pass
         def ready(self): return True
         async def setup(self, *a, **k): pass
+        async def search(self): calls.append(("search_scene", None))
         async def adjust(self, *a): pass
         async def contacts(self, *a): pass
         async def attach(self): calls.append(("attached", None))
@@ -184,6 +238,8 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
     board = np.eye(4); board[0, 3] = .25
     record = dict(frame="base_link", family="25h9", tagId=2, tagSizeMm=40.,
                   transform=(board@TAG_CAD[2]).tolist(), camera="ugreen")
+    if manual:
+        record = dict(source="manual-search", frame="base_link", confirmed=True,searchPoint=[.25,0.,.6])
     node.locations = SimpleNamespace(store=SimpleNamespace(load=lambda: {"fixture":record}))
     def mode(_):
         node.mode="rviz"
@@ -191,7 +247,11 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
     node.service_clients={"mode":SimpleNamespace(call_async=mode)}
     task=Handling(node); task.payload_file=tmp_path/"payload.json"
     async def observed(*a, **k): return board.copy()
-    task.find=task.observe=observed
+    async def find(hint, **options):
+        assert (hint.board is None) == manual
+        calls.append(("located", None))
+        return board.copy()
+    task.find,task.observe=find,observed
     task.pause=instant
     timer=node.create_timer(.01, lambda:(setattr(node,"joints_at",time.monotonic()),task.poll(time.monotonic())))
     try:
@@ -200,6 +260,7 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
         executor.spin_until_future_complete(task.running,timeout_sec=5)
         assert task.running.done()
         stages=[stage for stage,_ in calls]
+        assert stages.index("located") < stages.index("grip")
         if contact:
             assert task.stage=="complete"
             assert stages.index("attached") < stages.index("lifting") < stages.index("retracting") < stages.index("placing")

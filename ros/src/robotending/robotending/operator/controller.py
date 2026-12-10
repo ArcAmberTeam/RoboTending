@@ -235,6 +235,7 @@ class Operator(Monitor):
                 "state", "camera_frame", "vision_state", "camera_list", "camera_resolutions", "can_list", "calibration_state"}:
             raise ValueError("取放任务执行中，请先停止任务")
         if action == "calibration_state": return self.locations.state(self)
+        if action == "calibration_begin": return self.locations.begin(self, request)
         if action == "calibration_preview": return self.locations.capture(self, request)
         if action == "calibration_save": return self.locations.save(self, request)
         if action in {"camera_list", "camera_select", "camera_resolutions", "camera_resolution", "vision_state", "yolo_enable", "camera_view_set"}:

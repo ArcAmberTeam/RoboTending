@@ -22,7 +22,6 @@ export function CalibrationPanel({ api, view, operator, onError }: { api: Manage
   const [editing, setEditing] = useState<LocationId>();
   const [draft, setDraft] = useState<LocationDraft>();
   const [point, setPoint] = useState<RadarPoint>({ x: 0, y: 250 });
-  const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const revision = useRef(0);
@@ -39,28 +38,17 @@ export function CalibrationPanel({ api, view, operator, onError }: { api: Manage
     void poll();
     return () => { closed = true; revision.current++; clearTimeout(timer); };
   }, [api]);
-  const capture = async (location: LocationId, tag: string, snapshot: LocationState) => {
-    setSelected(tag); setDraft(undefined); setError("");
-    const current = ++revision.current;
-    const item = snapshot.tags.find((t) => `${t.family}:${t.id}` === tag);
-    if (!item) return;
-    try {
-      const reply = await api.operator({ action: "calibration_preview", location, tagId: item.id, family: item.family,
-        size: snapshot.tagSizeMm, camera: snapshot.camera, resolution: snapshot.resolution });
-      if (current !== revision.current) return;
-      if (!("draft" in reply)) throw new Error("未收到 AprilTag 位置");
-      setDraft(reply); setPoint(reply.point);
-    } catch (cause) { if (current === revision.current) setError(message(cause)); }
-  };
-  const begin = (location: LocationId) => {
+  const begin = async (location: LocationId) => {
     if (busy || operator?.busy) return;
-    revision.current++; setEditing(location); setDraft(undefined); setSelected(""); setError("");
+    const current = ++revision.current;
+    setEditing(location); setDraft(undefined); setError("");
     setPoint(state?.locations[location]?.point ?? { x: 0, y: 250 });
-    if (!state) { setError("ROS / MySQL 未连接"); return; }
-    const saved = state.locations[location];
-    const tag = state.tags.find((item) => item.id === saved?.tagId && item.family === saved.family)
-      ?? (state.tags.length === 1 ? state.tags[0] : undefined);
-    if (tag) void capture(location, `${tag.family}:${tag.id}`, state);
+    try {
+      const reply = await api.operator({ action: "calibration_begin", location });
+      if (current !== revision.current) return;
+      if (!("draft" in reply)) throw new Error("未收到标定参考坐标");
+      setDraft(reply);
+    } catch (cause) { if (current === revision.current) setError(message(cause)); }
   };
   const cancel = () => { revision.current++; setEditing(undefined); setDraft(undefined); setError(""); };
   const save = async () => {
@@ -74,19 +62,21 @@ export function CalibrationPanel({ api, view, operator, onError }: { api: Manage
     } catch (cause) { setError(message(cause)); }
     finally { setBusy(false); }
   };
+  const pointInRange = Math.abs(point.x) <= 500 && Math.abs(point.y) <= 500;
+  const confirmationError = error || (editing && draft && !pointInRange
+    ? "标定点超出 ±500 mm，请将标点移回雷达范围内" : "");
   return <Card className="calibration-panel">
     <Button type="button" variant="outline" size="sm" className="calibration-settings" disabled={busy || !!editing || operator?.busy}
       onClick={() => setSettings(true)}>设置</Button>
     <div className="calibration-layout">
       <div className="calibration-buttons">
         {locations.map((item) => <Button type="button" variant="outline" key={item.id} disabled={busy || operator?.busy} aria-pressed={editing === item.id}
-          onClick={() => begin(item.id)}>{item.label}</Button>)}
+          onClick={() => void begin(item.id)}>{item.label}</Button>)}
         <HandlingControls api={api} state={operator} locations={state} locked={busy || !!editing || settings} onError={onError} />
       </div>
       <RadarEditor view={preview ?? view} locations={state?.locations ?? {}} editing={editing} point={point} onPoint={setPoint}
-        onConfirm={() => void save()} onCancel={cancel} canConfirm={!!draft && Math.abs(point.x) <= 500 && Math.abs(point.y) <= 500}
-        busy={busy} error={error} selectedTag={selected} tags={state?.tags.filter((tag, i, all) => all.findIndex((t) => t.id === tag.id && t.family === tag.family) === i) ?? []}
-        onTag={(tag) => { if (editing && state) void capture(editing, tag, state); }} />
+        onConfirm={() => void save()} onCancel={cancel} canConfirm={!!draft && pointInRange}
+        busy={busy} error={confirmationError} />
     </div>
     {settings && <CameraSettings api={api} view={view} onPreview={setPreview}
       onClose={() => { setSettings(false); setPreview(undefined); }} />}

@@ -74,7 +74,7 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 	}
 	switch request.Action {
 	case "pickup_test", "collect", "feed", "cycle_stop", "cycle_state", "cycle_reset":
-	case "state", "can_list", "can_select", "camera_list", "camera_select", "camera_resolutions", "camera_resolution", "camera_frame", "vision_state", "vision_connect", "yolo_enable", "camera_view_set", "calibration_state", "calibration_preview", "calibration_save", "connect", "enable", "disable", "hold", "return_zero", "snapshot", "rviz_mode", "tag", "approach", "arm102", "zero", "undo", "target", "speed", "open_rviz", "detach":
+	case "state", "can_list", "can_select", "camera_list", "camera_select", "camera_resolutions", "camera_resolution", "camera_frame", "vision_state", "vision_connect", "yolo_enable", "camera_view_set", "calibration_state", "calibration_begin", "calibration_preview", "calibration_save", "connect", "enable", "disable", "hold", "return_zero", "snapshot", "rviz_mode", "tag", "approach", "arm102", "zero", "undo", "target", "speed", "open_rviz", "detach":
 	default:
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Unsupported operator action"})
 		return
@@ -97,6 +97,10 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 	}
 	if request.Action == "camera_view_set" && (request.HorizontalFov == nil || *request.HorizontalFov < 10 || *request.HorizontalFov > 170) {
 		respond(w, http.StatusBadRequest, map[string]string{"error": "View angle must be 10–170 degrees"})
+		return
+	}
+	if request.Action == "calibration_begin" && request.Location != "fixture" && request.Location != "output_tray" && request.Location != "input_tray" {
+		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid calibration location"})
 		return
 	}
 	if request.Action == "calibration_preview" && ((request.Location != "fixture" && request.Location != "output_tray" && request.Location != "input_tray") || request.TagID == nil || *request.TagID < 0 || *request.TagID > 65535 || len(request.Family) == 0 || len(request.Family) > 32 || request.Size == nil || *request.Size < 10 || *request.Size > 300) {

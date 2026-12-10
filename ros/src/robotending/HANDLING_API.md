@@ -35,8 +35,10 @@ fresh joints, or expected control mode also stops the cycle. No automatic resume
 
 The three locations describe identical PickDock bases, as confirmed by the
 operator. `pickup_test` requires **only fixture**. `collect` requires fixture and
-output_tray; `feed` requires input_tray and fixture. Saved MySQL locations are
-rough search references (`motionReady=false`), not executable grasp poses.
+output_tray; `feed` requires input_tray and fixture. A manually confirmed radar
+point (`source=manual-search`) is sufficient even when no Tags are visible during
+calibration. Saved MySQL locations are rough search references (`motionReady=false`),
+not executable grasp poses. The marker's Z is never interpreted as table height.
 Both 40 mm, 25h9 Tags 0 and 2 are reacquired in fresh, stationary camera frames.
 The source assembly pose is fitted jointly from all eight corners; the two Tags
 are on perpendicular faces. The grasp is not their midpoint. The selected
@@ -56,8 +58,13 @@ The 14 mm locating peg must be cleared before horizontal motion.
 
 1. Confirm enabled stationary feedback, camera, MySQL references and planning
    services. Do not issue enable implicitly.
-2. Align joint 1 to the fixture bearing, raise the tool, then look for both Tags.
-   If needed, try bounded downward wrist steps and reachable oblique viewpoints.
+2. Align joint 1 to the marker bearing, raise the actual tool by 40–80 mm for a
+   manual point, then look for both Tags. If needed, pitch the camera down in
+   bounded steps while keeping the raised TCP position fixed. Manual searches
+   do not manufacture a CAD pose or descend toward an assumed table height.
+   The observation must lie within 250 mm and 45° of the coarse XY search point.
+   Previously measured Tag references retain their 35 mm reacquisition bound
+   and can additionally use reachable oblique viewpoints.
    A missing Tag or unreachable/colliding path stops the task.
 3. Fully open to 57 mm, approach above the slots, descend in 5 mm segments.
    Tag 2 remains the shelf reference when the vertical Tag 0 is occluded.
@@ -73,7 +80,10 @@ The 14 mm locating peg must be cleared before horizontal motion.
    retreat vertically and enter hold. Each transition follows an action result
    and measured position, never a fixed sleep presented as successful motion.
 
-MoveIt checks the table, base and cassette meshes as well as the robot. Only
+After localization, MoveIt checks the measured table, base and cassette meshes
+as well as the robot. Before first localization, search preserves existing
+environment objects and checks the robot; no fictitious fixture/table pose is
+inserted from the manual marker. Only
 finger/fixture contact while gripping and fixture/base mating contact are
 allowed. Arm/gripper body collisions remain prohibited. Gross paths are limited
 to 4°/s; insertion/unseating/seating paths to 2°/s and 5 mm/s. These are planned

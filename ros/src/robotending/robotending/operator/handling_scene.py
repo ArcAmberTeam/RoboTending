@@ -75,6 +75,23 @@ class HandlingScene:
         await self.submit(scene)
         await self.contacts(False)
 
+    async def search(self):
+        """Discard stale workpiece estimates, preserving measured table/environment."""
+        current = await self.task.wait(self.get.call_async(GetPlanningScene.Request(
+            components=PlanningSceneComponents(components=(PlanningSceneComponents.WORLD_OBJECT_NAMES
+                                                         | PlanningSceneComponents.ROBOT_STATE_ATTACHED_OBJECTS)))), 5)
+        if self.task.loaded: raise ValueError("仍持有夹具，不能重新搜索")
+        scene = PlanningScene()
+        if any(body.object.id == PREFIX+"fixture" for body in current.scene.robot_state.attached_collision_objects):
+            scene.robot_state.attached_collision_objects = [AttachedCollisionObject(link_name="gripper_tcp",
+                object=CollisionObject(id=PREFIX+"fixture", operation=CollisionObject.REMOVE))]
+        scene.world.collision_objects = [CollisionObject(id=body.id, operation=CollisionObject.REMOVE)
+            for body in current.scene.world.collision_objects
+            if body.id in {PREFIX+"dock", PREFIX+"fixture", PREFIX+"destination"}]
+        await self.submit(scene)
+        await self.contacts(False)
+        self.board, self.attached = None, False
+
     async def contacts(self, fingers):
         response = await self.task.wait(self.get.call_async(GetPlanningScene.Request(
             components=PlanningSceneComponents(components=PlanningSceneComponents.ALLOWED_COLLISION_MATRIX))), 5)

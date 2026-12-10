@@ -74,12 +74,65 @@ def test_tag_preview_requires_confirmation_and_persists_adjusted_base_frame():
     finally: service.close()
 
 
-@pytest.mark.parametrize("problem", ["stale", "moving", "mismatch", "resolution", "tag", "duplicate", "busy"])
+def test_enabled_stationary_arm_can_confirm_fixture_without_changing_control_mode():
+    store, node = MemoryStore(), owner()
+    node.mode = "rviz"
+    service = Locations(store)
+    try:
+        draft = service.capture(node, request())
+        assert store.records == {} and node.mode == "rviz"
+        saved = result(service.save(node, dict(location="fixture", draft=draft["draft"], xMm=10., yMm=400.)))
+        assert saved["locations"]["fixture"]["confirmed"] is True
+        assert node.mode == "rviz"
+    finally: service.close()
+
+
+def test_manual_search_point_saves_without_camera_or_tags_and_survives_restart():
+    store, node = MemoryStore(), owner()
+    node.mode = "rviz"
+    node.vision.selected = ""
+    node.vision.configuration = node.vision.tags = None
+    node.vision.current = lambda *a, **k: False
+    service = Locations(store)
+    try:
+        draft = service.begin(node, {"location": "fixture"})
+        assert store.records == {}
+        saved = result(service.save(node, dict(location="fixture", draft=draft["draft"], xMm=100., yMm=300.)))
+        record = saved["locations"]["fixture"]
+        assert record["source"] == "manual-search" and record["confirmed"]
+        assert "transform" not in record and "tagId" not in record
+        np.testing.assert_allclose(record["searchPoint"], [.4, .1, .3])
+        assert record["point"] == pytest.approx({"x":100.,"y":300.})
+        restarted = Locations(store)
+        try: assert result(restarted.state(node))["locations"]["fixture"]["source"] == "manual-search"
+        finally: restarted.close()
+        assert node.mode == "rviz"
+    finally: service.close()
+
+
+def test_manual_search_begin_rejects_motion_and_stale_feedback():
+    node = owner()
+    service = Locations(MemoryStore())
+    try:
+        node.joint_history[-1][1][0] = .1
+        with pytest.raises(ValueError): service.begin(node, {"location":"fixture"})
+        node.joint_history[-1][1][0] = 0
+        node.joints_at -= 1
+        with pytest.raises(ValueError): service.begin(node, {"location":"fixture"})
+        assert service.drafts == {}
+    finally: service.close()
+
+
+@pytest.mark.parametrize("problem", ["stale", "moving", "enabled_moving", "tracking", "mismatch", "resolution", "tag", "duplicate", "busy"])
 def test_rejects_unusable_tag_samples_without_writing(problem):
     store, node = MemoryStore(), owner()
     service = Locations(store)
     if problem == "stale": node.vision.current = lambda *args, **kwargs: False
     if problem == "moving": node.joint_history[-1][1][0] = .1
+    if problem == "enabled_moving":
+        node.mode = "rviz"
+        node.joint_history[-1][1][0] = .1
+    if problem == "tracking": node.mode = "tag"
     if problem == "mismatch": node.recent_stamp = lambda stamp: time.monotonic() - .55
     if problem == "resolution": node.vision.configuration.resolution.width = 1280
     if problem == "tag": node.vision.tags.detections = []

@@ -1,5 +1,5 @@
 import { useEffect, useState, type PointerEvent } from "react";
-import type { CameraView, LocationId, RadarPoint, TagLocation } from "../../contracts";
+import type { CameraView, LocationId, LocationSaved, RadarPoint } from "../../contracts";
 import { RadarViewport } from "./RadarViewport";
 
 const bound = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -27,10 +27,10 @@ function Marker({ kind }: { kind: LocationId }) {
   return <>{kind !== "fixture" && <circle r="7" />}{kind !== "input_tray" && <path d="M -10 0 H 10 M 0 -10 V 10" />}</>;
 }
 
-export function RadarEditor({ view, locations, editing, point, onPoint, onConfirm, onCancel, canConfirm, busy, error, tags, selectedTag, onTag }: {
-  view?: CameraView | null; locations: Partial<Record<LocationId, TagLocation>>; editing?: LocationId; point: RadarPoint;
+export function RadarEditor({ view, locations, editing, point, onPoint, onConfirm, onCancel, canConfirm, busy, error }: {
+  view?: CameraView | null; locations: LocationSaved["locations"]; editing?: LocationId; point: RadarPoint;
   onPoint: (point: RadarPoint) => void; onConfirm: () => void; onCancel: () => void; canConfirm: boolean; busy: boolean;
-  error: string; tags: { id: number; family: string }[]; selectedTag: string; onTag: (value: string) => void;
+  error: string;
 }) {
   const [dragging, setDragging] = useState(false);
   const position = pixel(point);
@@ -79,10 +79,6 @@ export function RadarEditor({ view, locations, editing, point, onPoint, onConfir
     </svg>
     {editing && <>
       <div className="radar-edit-actions"><button type="button" disabled={!canConfirm || busy} onClick={onConfirm}>{busy ? "保存中" : "确定"}</button><button type="button" disabled={busy} onClick={onCancel}>取消</button></div>
-      <select className="radar-tag-select" aria-label="标定 AprilTag" value={selectedTag} disabled={busy} onChange={(event) => onTag(event.target.value)}>
-        <option value="">{tags.length ? "选择 Tag" : "未识别 Tag"}</option>
-        {tags.map((tag) => <option key={`${tag.family}:${tag.id}`} value={`${tag.family}:${tag.id}`}>{tag.family} / {tag.id}</option>)}
-      </select>
       {!dragging && <fieldset className="radar-point-fields" disabled={busy}>
         <div className="radar-angles" style={{ left: `${bound(position.x / 3.6 + 4, 5, 59)}%`, top: `${bound(position.y / 3.6 - 7, 28, 70)}%` }}>
           <label>距X<InlineNumber label="到 X 轴距离毫米" value={Math.abs(point.y)} onChange={(v) => onPoint({ ...point, y: (Math.sign(point.y) || 1) * bound(v, 0, 500) })} /><span>mm</span></label>
