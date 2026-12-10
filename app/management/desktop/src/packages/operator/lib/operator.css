@@ -30,3 +30,4 @@
   .workspace-main { padding: 20px; }
   .operator-viewports { min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(280px, 1fr); }
 }
+.vision-status { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; }

@@ -101,6 +101,7 @@ def main():
                 server.shutdown()
                 thread.join()
     finally:
+        node.vision.close()
         node.snapshot_worker.shutdown(wait=False, cancel_futures=True)
         executor.shutdown()
         node.destroy_node()

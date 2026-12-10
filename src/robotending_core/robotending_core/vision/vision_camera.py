@@ -162,6 +162,10 @@ class CameraStream:
         return self._started and self._thread.is_alive() and not self._stop_requested.is_set()
 
     @property
+    def closed(self) -> bool:
+        return not self._started or not self._thread.is_alive()
+
+    @property
     def target_id(self) -> int | None:
         return self._target[1]
 
@@ -247,6 +251,7 @@ class CameraStream:
                     frame, detector, target_id=target_id, family=family
                 )
                 detect_finished = time.monotonic()
+                raw_frame = frame
                 frame = result["frame"]
 
                 # Do not add a second software queue behind the camera's own 30 fps.
@@ -265,6 +270,7 @@ class CameraStream:
                 self._publish_frame(
                     {
                         "jpeg": jpeg.tobytes(),
+                        "raw_frame": raw_frame,
                         "ids": result["ids"],
                         "tags": result["tags"],
                         "quality": result["quality"],

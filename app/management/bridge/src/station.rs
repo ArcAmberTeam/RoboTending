@@ -52,6 +52,7 @@ fn workspace() -> Result<PathBuf, String> {
 
 pub(super) fn execute(command: &str) -> Result<String, String> {
     match command {
+        "vision" => run(Command::new(workspace()?.join("desktop-control.sh")).arg("vision")),
         "observe" => {
             // Startup reads telemetry without upgrading an existing driver or
             // arming motors. The explicit enable path remains separate.

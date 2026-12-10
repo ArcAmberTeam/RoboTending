@@ -54,13 +54,15 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Action    string `json:"action"`
 		Interface string `json:"interface"`
+		Camera    string `json:"camera"`
+		Enabled   *bool  `json:"enabled"`
 	}
 	if err != nil || json.Unmarshal(input, &request) != nil {
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid operator request"})
 		return
 	}
 	switch request.Action {
-	case "state", "can_list", "can_select", "connect", "enable", "disable", "hold", "return_zero", "snapshot", "rviz_mode", "tag", "approach", "arm102", "zero", "undo", "target", "speed", "open_rviz", "detach":
+	case "state", "can_list", "can_select", "camera_list", "camera_select", "vision_state", "vision_connect", "yolo_enable", "connect", "enable", "disable", "hold", "return_zero", "snapshot", "rviz_mode", "tag", "approach", "arm102", "zero", "undo", "target", "speed", "open_rviz", "detach":
 	default:
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Unsupported operator action"})
 		return
@@ -69,7 +71,15 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid CAN interface"})
 		return
 	}
-	if request.Action != "state" && request.Action != "can_list" && request.Action != "hold" && request.Action != "detach" {
+	if request.Action == "camera_select" && (len(request.Camera) == 0 || len(request.Camera) > 512 || strings.ContainsAny(request.Camera, "\x00\r\n")) {
+		respond(w, http.StatusBadRequest, map[string]string{"error": "Invalid camera"})
+		return
+	}
+	if request.Action == "yolo_enable" && request.Enabled == nil {
+		respond(w, http.StatusBadRequest, map[string]string{"error": "enabled must be boolean"})
+		return
+	}
+	if request.Action != "state" && request.Action != "can_list" && request.Action != "camera_list" && request.Action != "vision_state" && request.Action != "hold" && request.Action != "detach" {
 		if !s.busy.CompareAndSwap(false, true) {
 			respond(w, http.StatusConflict, map[string]string{"error": "A station operation is already running"})
 			return
@@ -77,7 +87,7 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 		defer s.busy.Store(false)
 	}
 	timeout := 6 * time.Second
-	if request.Action == "enable" || request.Action == "connect" {
+	if request.Action == "enable" || request.Action == "connect" || request.Action == "vision_connect" {
 		timeout = 90 * time.Second
 	} else if request.Action == "disable" {
 		timeout = 20 * time.Second
@@ -85,7 +95,9 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	var reply bridge.Reply
-	if request.Action == "connect" {
+	if request.Action == "vision_connect" {
+		reply, err = s.connectVision(ctx)
+	} else if request.Action == "connect" {
 		reply, err = s.connect(ctx)
 	} else if request.Action == "enable" {
 		reply, err = s.enable(ctx)

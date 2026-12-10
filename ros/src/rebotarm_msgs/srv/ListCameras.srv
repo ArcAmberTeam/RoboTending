@@ -1,0 +1,6 @@
+---
+CameraDevice[] cameras
+string selected_id
+bool can_select
+bool streaming
+string message

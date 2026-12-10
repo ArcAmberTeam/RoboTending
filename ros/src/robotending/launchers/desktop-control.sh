@@ -85,12 +85,8 @@ start_real_connection() {
 
 start_real_stack() {
     start_real_connection
+    start_vision
     local tracker="$(node_pattern tag_tracking)"' .*hardware:=true( |$)'
-    local camera="$(node_pattern apriltag_node)"'( |$)'
-    if ! pgrep -u "$UID" -f -- "$camera" >/dev/null; then
-        start_background apriltag ./run-apriltag.sh
-    fi
-    wait_for_process "$camera" || fail "AprilTag 相机节点未启动。"
     start_moveit run-real-moveit.sh real-moveit
     if ! pgrep -u "$UID" -f -- "$tracker" >/dev/null; then
         start_background real-tag ./run-real-tag.sh
@@ -102,6 +98,24 @@ start_real_stack() {
         start_background real-arm102 ./run-real-arm102.sh
     fi
     wait_for_process "$follower" || fail "Arm 102 真机跟随节点未启动。"
+}
+
+start_vision() {
+    local operator="$(node_pattern operator_gateway)"'( |$)'
+    if ! pgrep -u "$UID" -f -- "$operator" >/dev/null; then
+        start_background operator-gateway ./run-operator-gateway.sh
+    fi
+    wait_for_process "$operator" || fail "操作台 ROS 节点未启动。"
+    local camera="$(node_pattern apriltag_node)"'( |$)'
+    if ! pgrep -u "$UID" -f -- "$camera" >/dev/null; then
+        start_background apriltag ./run-apriltag.sh
+    fi
+    wait_for_process "$camera" || fail "AprilTag 相机节点未启动。"
+    local yolo="$(node_pattern yolo_node)"'( |$)'
+    if ! pgrep -u "$UID" -f -- "$yolo" >/dev/null; then
+        start_background yolo ./run-yolo.sh
+    fi
+    wait_for_process "$yolo" || fail "YOLO 节点未启动。"
 }
 
 start_moveit() {
@@ -164,6 +178,9 @@ flock -w 25 9 || fail "另一个快捷方式正在启动。"
 source ./ros-environment.sh
 
 case "$action" in
+    vision)
+        start_vision
+        ;;
     sim-rviz|sim-arm102|sim-tag)
         start_moveit run-ik-sim.sh simulation
         mode="${action#sim-}"

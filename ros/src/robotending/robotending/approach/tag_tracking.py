@@ -409,6 +409,9 @@ class TagTracker(Node):
     def on_frame(self, message):
         if not self.enabled:
             return
+        if self.live and message.header.frame_id != "gripper_camera_optical_frame":
+            self.miss_tag()
+            return
         stamp = Time.from_msg(message.header.stamp).nanoseconds
         age = (self.get_clock().now().nanoseconds - stamp) / 1e9
         if stamp <= max(self.enabled_stamp, self.frame_stamp, self.target_stamp) or not -0.05 <= age <= FRESH_S:

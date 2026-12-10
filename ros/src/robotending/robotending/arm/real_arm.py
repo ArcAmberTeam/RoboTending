@@ -339,8 +339,21 @@ class RealArm(Node):
         if self.granted or self.mode == "fault" or self.powered:
             response.message = "Already powered or faulted. Use hold or explicitly disable first."
             return response
-        if not self.healthy() or not self.within_limits(self.planning_positions()):
-            response.message = "Fresh in-limit feedback from all seven motors is required."
+        if not self.fresh():
+            response.message = "关节反馈不完整或已超时，请检查 CAN 连接与电机供电"
+            return response
+        if not self.healthy_motor_status():
+            response.message = "电机状态或温度异常：" + "; ".join(
+                f"电机 {i + 1} 状态={state.status_code}，MOS={state.t_mos:g}°C，转子={state.t_rotor:g}°C"
+                for i, state in enumerate(self.states)
+                if state.status_code not in (0, 1) or max(state.t_mos, state.t_rotor) >= 75)
+            return response
+        positions = self.planning_positions()
+        if not self.within_limits(positions):
+            response.message = "无法使能，关节超出限位：" + "; ".join(
+                f"关节 {i + 1} 当前 {math.degrees(pos):+.3f}°，允许 {math.degrees(lo):g}°～{math.degrees(hi):g}°"
+                for i, (pos, (lo, hi)) in enumerate(zip(positions, self.limits, strict=True))
+                if not lo <= pos <= hi)
             return response
         if any(self.states[i].status_code != 0 for i in self.indices):
             response.message = "Selected motors must report disabled before arming."

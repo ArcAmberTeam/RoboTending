@@ -39,8 +39,23 @@ export interface CanBusState {
   canSelect: boolean;
   message: string;
 }
-export type OperatorReply = OperatorState | CanBusState | { accepted: boolean; selected?: string };
-export type OperatorAction = "state" | "can_list" | "can_select" | "connect" | "enable" | "disable" | "hold" | "return_zero" | "snapshot" | "rviz_mode" | "tag" | "approach" | "arm102" | "zero" | "undo" | "target" | "speed" | "open_rviz" | "detach";
+export interface CameraState {
+  cameras: { id: string; name: string; endpoint: string; available: boolean; reason: string }[];
+  selected: string;
+  canSelect: boolean;
+  streaming: boolean;
+  message: string;
+}
+export interface VisionState {
+  selected: string;
+  streaming: boolean;
+  family: string;
+  tagIds: number[];
+  yolo: { model: string; enabled: boolean; ready: boolean; detecting: boolean; error: string };
+  objects: { class_id: number; label: string; confidence: number; x: number; y: number; width: number; height: number }[];
+}
+export type OperatorReply = OperatorState | CanBusState | CameraState | VisionState | { accepted: boolean; selected?: string };
+export type OperatorAction = "state" | "can_list" | "can_select" | "camera_list" | "camera_select" | "vision_connect" | "vision_state" | "yolo_enable" | "connect" | "enable" | "disable" | "hold" | "return_zero" | "snapshot" | "rviz_mode" | "tag" | "approach" | "arm102" | "zero" | "undo" | "target" | "speed" | "open_rviz" | "detach";
 export interface OperatorRequest {
   action: OperatorAction;
   size?: number;
@@ -51,6 +66,8 @@ export interface OperatorRequest {
   id?: number;
   joint?: string;
   interface?: string;
+  camera?: string;
+  enabled?: boolean;
 }
 export interface OperatorState {
   mode: string;
@@ -70,4 +87,5 @@ export interface OperatorState {
   maxSpeed: number;
   speedSupported: boolean;
   families: Record<string, number>;
+  vision?: VisionState;
 }
