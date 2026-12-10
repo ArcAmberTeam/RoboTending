@@ -3,7 +3,7 @@
 `contracts` owns serializable IPC types. `ui` owns shadcn/ui components and CSS
 class composition. `management` owns the station management screen and calls
 the injected `ManagerAPI` interface. `operator` owns the camera and read-only
-3D robot viewport. Its private scene implementation loads the canonical URDF,
+3D robot viewport, and the explicit enable/disable switch. Its private scene implementation loads the canonical URDF,
 renders the six joint positions supplied in degrees, and owns WebGL cleanup.
 `management` composes the operator screen. The viewport never sends motion commands.
 
@@ -24,8 +24,16 @@ to `deploy/develop/desktop`, outside the renderer and management API.
 Run `npm run lint:boundaries` to enforce entry points, layering and cycles.
 
 `ui/sidebar.tsx` adapts the shadcn Sidebar composition to this always-visible
-floating panel. Its glass material and responsive layout live in private
-`ui/lib/sidebar.css`. Navigation state remains owned by `management`.
+floating panel. It shares the private `ui/lib/glass.css` material with the public
+`ui/card.tsx` component; sidebar layout lives in private `ui/lib/sidebar.css`.
+Navigation state remains owned by `management`. The operator screen places two
+square viewports above a full-width Card with the power switch on the left.
+`ui/switch.tsx` owns the accessible controlled switch, and `ui/notice-dialog.tsx`
+owns modal error presentation. The operator owns notice queuing and confirmed
+motor state. Enable/disable use the injected `ManagerAPI.operator` entry point.
+Go serializes preparation and power commands, waits for fresh feedback, and
+returns confirmed state; disabling never starts station services. Rust owns the
+selected workspace's `real-connect` launcher and the existing ROS socket protocol.
 `ui/typography.css` registers the locally bundled Cinzel Decorative wordmark
 font and LXGW WenKai TC sidebar fonts through a shared public CSS entry.
 The rest of the UI uses the system Chinese sans-serif font stack.

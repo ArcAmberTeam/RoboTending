@@ -2,7 +2,7 @@
 
 独立桌面管理端位于 `app/management`，采用 Electron + TypeScript + shadcn/ui + Tailwind CSS，配套 Go 后端和 Rust 通信层。进入 `app/management/desktop` 后运行 `npm ci`、`npm run dev`，可管理后台服务并读取 ROS 与系统状态。构建、配置及当前功能范围见 [管理端说明](../../app/management/README.md)。
 
-构建管理端后，从仓库根目录选择入口。桌面快捷方式与 `run-real-ui.sh` 打开 Electron 管理界面，后台服务由界面中的启动、重启、停止按钮管理。
+构建管理端后，从仓库根目录选择入口。桌面快捷方式与 `run-real-ui.sh` 打开 Electron 管理界面；打开下方卡片的“使能”开关会准备机械臂驱动与 ROS 网关，等待有效反馈后使能电机，关闭开关则请求失能。开关位置在驱动确认后更新，失败使用弹窗提示。macOS 开发预览不能启动 Linux / ROS 真机后台。完整后台服务仍可通过 RT_Cli 管理。
 
 | 用途 | 命令 |
 | --- | --- |

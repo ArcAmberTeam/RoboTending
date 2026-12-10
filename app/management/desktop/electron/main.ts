@@ -19,7 +19,7 @@ else {
   app.whenReady().then(async () => {
     if (app.isPackaged) powerBlocker = powerSaveBlocker.start("prevent-display-sleep");
     const resources = app.isPackaged ? join(process.resourcesPath, "station") : join(app.getAppPath(), "resources");
-    await backend.start(resources, stationEnvironment(app.getAppPath(), resources));
+    await backend.start(resources, stationEnvironment(app.getAppPath(), resources, app.isPackaged));
     const page = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
       ? process.env.ELECTRON_RENDERER_URL
       : pathToFileURL(join(__dirname, "../renderer/index.html")).href;

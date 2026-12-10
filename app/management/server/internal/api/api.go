@@ -71,9 +71,22 @@ func (s *server) operator(w http.ResponseWriter, r *http.Request) {
 		}
 		defer s.busy.Store(false)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+	timeout := 6 * time.Second
+	if request.Action == "enable" {
+		timeout = 90 * time.Second
+	} else if request.Action == "disable" {
+		timeout = 20 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	reply, err := s.station.Control(ctx, input)
+	var reply bridge.Reply
+	if request.Action == "enable" {
+		reply, err = s.enable(ctx)
+	} else if request.Action == "disable" {
+		reply, err = s.disable(ctx)
+	} else {
+		reply, err = s.station.Control(ctx, input)
+	}
 	if err != nil {
 		respond(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 	} else if !reply.OK {

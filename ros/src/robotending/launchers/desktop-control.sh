@@ -56,7 +56,7 @@ start_leader_reader() {
     wait_for_process "$pattern" || fail "Arm 102 输入桥接未启动。"
 }
 
-start_real_stack() {
+start_real_connection() {
     local operator="$(node_pattern operator_gateway)"'( |$)'
     if ! pgrep -u "$UID" -f -- "$operator" >/dev/null; then
         start_background operator-gateway ./run-operator-gateway.sh
@@ -64,8 +64,6 @@ start_real_stack() {
     wait_for_process "$operator" || fail "Electron 操作台 ROS 节点未启动。"
     local driver="$(node_pattern real_arm)"'( |$)'
     local readonly="$(node_pattern real_arm)"'$'
-    local tracker="$(node_pattern tag_tracking)"' .*hardware:=true( |$)'
-    local camera="$(node_pattern apriltag_node)"'( |$)'
     local pid
     if pid="$(pgrep -u "$UID" -f -- "$readonly")" && [[ "$pid" =~ ^[0-9]+$ ]]; then
         kill -INT "$pid"
@@ -78,6 +76,12 @@ start_real_stack() {
         start_background real-arm ./run-real-arm.sh --motion
     fi
     wait_for_process "$driver" || fail "真机关节反馈节点未启动。"
+}
+
+start_real_stack() {
+    start_real_connection
+    local tracker="$(node_pattern tag_tracking)"' .*hardware:=true( |$)'
+    local camera="$(node_pattern apriltag_node)"'( |$)'
     if ! pgrep -u "$UID" -f -- "$camera" >/dev/null; then
         start_background apriltag ./run-apriltag.sh
     fi
@@ -148,6 +152,8 @@ if [[ "$action" == "real-hold" ]]; then
     exit 0
 fi
 
+[[ $(uname -s) == Linux ]] || fail "机械臂后台服务需要 Linux 和 ROS 2，请在目标机上操作；当前 macOS 开发预览不能直接启动目标机的机械臂。"
+command -v flock >/dev/null || fail "缺少 flock 启动依赖，请在目标机安装 util-linux 后重试。"
 exec 9>"$state_dir/start.lock"
 flock -w 25 9 || fail "另一个快捷方式正在启动。"
 source ./ros-environment.sh
@@ -182,6 +188,10 @@ case "$action" in
         wait_for_process "$pattern" || fail "真机关节反馈节点未启动。"
         start_moveit run-real-moveit.sh real-moveit
         open_rviz rebot_real_rviz -r /joint_states:=/rebotarm/joint_states
+        ;;
+    real-connect)
+        export ROS_DOMAIN_ID=43
+        start_real_connection
         ;;
     real-stack)
         export ROS_DOMAIN_ID=43

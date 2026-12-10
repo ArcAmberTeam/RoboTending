@@ -89,6 +89,7 @@ jobs:
           python3 -c 'from robotending_core.vision.vision_camera import create_detector; create_detector("36h11")'
           python3 -m unittest discover -s rebotarm_ros2_mvp/tests -v
           python3 -m pytest ros/src/robotending/test/test_operator_requests.py ros/src/robotending/test/test_snapshot.py
+          python3 -m unittest discover -s ros/src/robotending/test -p test_connection_startup.py -v
           python3 -m unittest discover -s ros/src/rebotarmcontroller/test -v
           python3 -m unittest discover -s deploy/develop/test -v
           bash deploy/develop/build-deb.sh

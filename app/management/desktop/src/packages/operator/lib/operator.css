@@ -1,6 +1,9 @@
 .workspace-main { min-width: 0; max-width: none; padding: 24px; }
-.operator-viewports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; height: calc(100dvh - 48px); min-height: 380px; }
-.viewport { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid #cdd7e3; border-radius: 20px; background: #171d25; box-shadow: 0 8px 24px rgb(35 51 73 / 6%), 0 2px 5px rgb(35 51 73 / 3%); overflow: hidden; }
+.operator-viewports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto minmax(160px, 1fr); gap: 18px; min-height: calc(100dvh - 48px); }
+.viewport { position: relative; min-width: 0; min-height: 0; aspect-ratio: 1; align-self: start; display: flex; flex-direction: column; border: 1px solid #cdd7e3; border-radius: 20px; background: #171d25; box-shadow: 0 8px 24px rgb(35 51 73 / 6%), 0 2px 5px rgb(35 51 73 / 3%); overflow: hidden; }
+.operator-content { grid-column: 1 / -1; min-height: 160px; padding: 24px; display: flex; align-items: flex-start; flex-wrap: wrap; align-content: flex-start; gap: 16px; }
+.operator-power { display: flex; align-items: center; gap: 14px; min-height: 44px; }
+.operator-power > span { color: #344c6c; font-size: 14px; }
 .viewport-header { position: absolute; top: 18px; left: 18px; right: 18px; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #edf3fb; text-shadow: 0 1px 5px rgb(0 0 0 / 75%); pointer-events: none; }
 .viewport-header h2 { font-size: 15px; font-weight: 600; }
 .viewport-header > span { color: #c2cedd; font-size: 12px; pointer-events: auto; }
@@ -16,6 +19,5 @@
 .viewport-tool:focus-visible { outline: 2px solid #87b7f3; outline-offset: 3px; }
 @media (max-width: 900px) {
   .workspace-main { padding: 20px; }
-  .operator-viewports { height: auto; grid-template-columns: minmax(0, 1fr); }
-  .viewport { height: clamp(320px, 55dvh, 640px); }
+  .operator-viewports { min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(160px, 1fr); }
 }

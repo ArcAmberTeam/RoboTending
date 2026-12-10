@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createRobotScene } from "./robot-scene";
 
-export function RobotViewport({ joints, feedback }: { joints?: (number | null)[]; feedback: boolean }) {
+export function RobotViewport({ joints, feedback, onError }: { joints?: (number | null)[]; feedback: boolean; onError: (message: string) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<ReturnType<typeof createRobotScene> | null>(null);
   const receivedFeedback = useRef(false);
@@ -23,6 +23,8 @@ export function RobotViewport({ joints, feedback }: { joints?: (number | null)[]
     return () => { scene.current?.dispose(); scene.current = null; };
   }, []);
 
+  useEffect(() => { if (error) onError(error); }, [error, onError]);
+
   useEffect(() => {
     if (live) receivedFeedback.current = true;
     scene.current?.setJoints(joints, Boolean(live));
@@ -35,7 +37,8 @@ export function RobotViewport({ joints, feedback }: { joints?: (number | null)[]
     </header>
     <div className="viewport-stage robot-stage">
       <div className="robot-canvas" ref={host} />
-      {(loading || error) && <div className="viewport-message" role={error ? "alert" : "status"}>{error || "正在加载模型…"}</div>}
+      {loading && !error && <div className="viewport-message" role="status">正在加载模型…</div>}
+      {error && <button className="viewport-tool" onClick={() => onError(error)}>查看错误</button>}
       {!loading && !error && <button className="viewport-tool" onClick={() => scene.current?.resetView()}>重置视角</button>}
     </div>
   </section>;
