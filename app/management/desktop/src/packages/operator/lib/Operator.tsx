@@ -34,7 +34,7 @@ export function Operator({ api }: { api: ManagerAPI }) {
     setConnectionError("");
     // Never turn a missing or stale reading into an apparent motor power-off.
     if (updatePower && response.feedback) {
-      if (enabledModes.has(response.mode)) setEnabled(true);
+      if (enabledModes.has(response.mode) || response.mode === "unmanaged") setEnabled(true);
       else if (["disabled", "read_only"].includes(response.mode)) setEnabled(false);
     }
   }, []);
@@ -107,6 +107,7 @@ export function Operator({ api }: { api: ManagerAPI }) {
   const powerLabel = connecting ? "正在连接…" : pending ? pending === "enable" ? "正在使能…" : "正在失能…"
     : !state ? "未连接" : state.mode === "fault" ? "故障"
     : !state.feedback ? "反馈中断"
+    : state.mode === "unmanaged" ? "电机仍使能，请先失能"
     : !enabledModes.has(state.mode) && !["disabled", "read_only"].includes(state.mode) ? "状态未知"
     : enabled ? "使能" : "未使能";
 

@@ -60,6 +60,7 @@ func TestEnableWaitsForFeedbackAndDriverConfirmation(t *testing.T) {
 
 func TestEnableDoesNotArmWhenPreparationOrReadinessFails(t *testing.T) {
 	for _, state := range []string{"startup failure", `{"mode":"fault","notice":"motor fault"}`,
+		`{"mode":"unmanaged","feedback":true}`,
 		`{"mode":"disabled","feedback":true,"busy":true}`, `{"accepted":true}`} {
 		t.Run(state, func(t *testing.T) {
 			handler := api.New(stationFunc(func(ctx context.Context, command string) (bridge.Reply, error) {

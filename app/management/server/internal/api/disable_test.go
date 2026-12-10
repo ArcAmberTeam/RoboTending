@@ -23,7 +23,8 @@ func disableRequest(handler http.Handler, ctx context.Context) *httptest.Respons
 func TestDisableWaitsForFreshConfirmationWithoutStartingServices(t *testing.T) {
 	var calls []string
 	states := []string{
-		`{"mode":"fault","feedback":true}`,
+		`{"mode":"unmanaged","feedback":true}`,
+		`{"mode":"unmanaged","feedback":true,"busy":false}`,
 		`{"mode":"fault","feedback":true,"busy":true}`,
 		`{"mode":"disabled","feedback":false}`,
 		`{"mode":"disabled","feedback":true,"busy":false}`,
@@ -46,7 +47,7 @@ func TestDisableWaitsForFreshConfirmationWithoutStartingServices(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"mode":"disabled"`) || len(states) != 0 {
 		t.Fatalf("unconfirmed disable: %d %s", response.Code, response.Body.String())
 	}
-	want := []string{`{"action":"state"}`, `{"action":"disable"}`, `{"action":"state"}`, `{"action":"state"}`, `{"action":"state"}`}
+	want := []string{`{"action":"state"}`, `{"action":"disable"}`, `{"action":"state"}`, `{"action":"state"}`, `{"action":"state"}`, `{"action":"state"}`}
 	if strings.Join(calls, ",") != strings.Join(want, ",") {
 		t.Fatalf("unexpected disable sequence: %v", calls)
 	}

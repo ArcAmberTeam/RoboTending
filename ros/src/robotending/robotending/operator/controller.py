@@ -73,7 +73,7 @@ class Operator(Monitor):
         motion = self.motion_action.server_is_ready()
         return {
             "enable": self.mode == "disabled" and feedback and not busy and self.ready("enable"),
-            "disable": self.mode in ACTIVE | {"fault"} and not busy and self.ready("disable"),
+            "disable": self.mode in ACTIVE | {"fault", "unmanaged"} and not busy and self.ready("disable"),
             "hold": self.ready("hold") and self.mode not in {"disabled", "read_only"},
             "return_zero": operational and moveit and motion and self.ready("mode"),
             "snapshot": operational and self.mode == "hold" and moveit and motion,

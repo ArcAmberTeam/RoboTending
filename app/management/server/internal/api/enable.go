@@ -146,6 +146,9 @@ func (s *server) waitForArm(ctx context.Context, phase armPhase) (bridge.Reply, 
 			if *state.Mode == "fault" && phase != awaitDisabled && phase != awaitFeedback {
 				return bridge.Reply{}, state, fmt.Errorf("机械臂处于故障状态：%s", state.Notice)
 			}
+			if *state.Mode == "unmanaged" && phase != awaitDisabled && phase != awaitFeedback {
+				return bridge.Reply{}, state, fmt.Errorf("电机仍使能但驱动未接管，请支撑机械臂后先失能")
+			}
 			if phase == awaitReady && state.Busy {
 				return bridge.Reply{}, state, fmt.Errorf("机械臂正在执行其他操作")
 			}
