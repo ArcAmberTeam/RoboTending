@@ -68,6 +68,15 @@ offline. A dedicated worker owns database I/O; ROS threads capture geometry
 before submitting any work. Failures are reported and never acknowledged as
 successful saves. Restarting the operator reloads records from MySQL.
 
+Successful handling localization adds `visualFix` to each contributing record
+in one transaction. It contains the measured `base_link` board transform (metres),
+Tag IDs, camera/profile, observation time, run ID, raw tilt in degrees, and whether
+a level-table refit was needed. `correctionXYMm` and `bearingCorrectionDeg` are the
+displacement and bearing change from this run's search hint. The radar's existing
+`point` field now projects the visual fix whenever available, including through
+the saved reference when joint feedback is offline. A fresh manual confirmation
+replaces the record and clears its prior fix.
+
 The packaged desktop depends on MySQL and `python3-pymysql`. The root installer
 configures `rt_station_<operator uid>` with Unix-socket OS-user authentication
 and SELECT/INSERT/UPDATE permission on this table only. No password or external

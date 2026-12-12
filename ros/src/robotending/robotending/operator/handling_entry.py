@@ -11,16 +11,15 @@ import time
 import cv2
 import numpy as np
 
-from .handling_geometry import LIFT, MAX_REPROJECTION_ERROR_PX, grip_pose, tag_mount, tcp
+from .handling_geometry import LIFT, MAX_REPROJECTION_ERROR_PX, TAG_CORNERS, grip_pose, tag_mount, tcp
 
 
 def projections(model, joints, board, turns, focal):
     camera, optical, _, _ = model.camera(joints)
-    corners = np.array([[-.02, .02, 0], [.02, .02, 0], [.02, -.02, 0], [-.02, -.02, 0]])
     result = {}
     for identifier in (0, 2):
         tag = board@tag_mount(identifier, turns[identifier])
-        world = corners@tag[:3, :3].T+tag[:3, 3]
+        world = TAG_CORNERS@tag[:3, :3].T+tag[:3, 3]
         points = (world-camera)@optical
         if np.min(points[:, 2]) <= .04:
             result[identifier] = (None, False)

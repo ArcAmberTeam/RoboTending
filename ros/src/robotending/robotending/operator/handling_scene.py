@@ -109,12 +109,6 @@ class HandlingScene:
             matrix.entry_values[a].enabled[b] = matrix.entry_values[b].enabled[a] = allowed
         await self.submit(PlanningScene(allowed_collision_matrix=matrix))
 
-    async def adjust(self, board):
-        scene = PlanningScene()
-        scene.world.collision_objects = [self.body("dock", board), self.body("fixture", board)]
-        await self.submit(scene)
-        self.board = board.copy()
-
     async def attach(self):
         transform = np.linalg.inv(tcp(self.task.owner.snapshot_model, self.task.motion.q())[0])@self.board
         body = self.body("fixture", transform)

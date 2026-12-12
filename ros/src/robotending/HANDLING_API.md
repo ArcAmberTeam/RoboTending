@@ -75,7 +75,11 @@ The 14 mm locating peg must be cleared before horizontal motion.
    CAD pose reports its localization error; it does not resume blind searching.
    A missing Tag after the bounded search or an unreachable/colliding path stops
    the task.
-3. Fully open to 57 mm and require a reached result with measured opening ≥56.5 mm.
+3. Commit the measured source and any destination to MySQL before opening the
+   gripper. If an operator has changed either reference, restart localization.
+   MoveIt and the radar use the saved board origin. The next run searches from
+   that location and observes the workpiece again.
+   Fully open to 57 mm and require a reached result with measured opening ≥56.5 mm.
    Center Tag 0, then reacquire its board pose using the mounting direction
    established by the pair. It must agree with the pair within 6 mm and 3°.
    The grasp lifts the entire Tag 0 cassette (black housing and white jaws).
@@ -127,9 +131,14 @@ fully open the gripper, and disable the arm. Then an explicit socket
 scene setup removes only this feature's stale attachment.
 
 The horizontal-table check is evaluated in `base_link` after compensating the
-current arm pose and camera mounting. Camera pitch alone must not tilt the
-recovered table; a >~9.9° residual still blocks grasping rather than flattening
-an inconsistent pose. Camera mounting remains the station estimate. Dual-tag fitting verifies the
+current arm pose and camera mounting. For residual tilt above 9.9°, ROS fits
+base-frame XYZ and yaw on the level table directly to the measured corners.
+Each Tag must agree within 2 px RMS and each corner within 4 px. An inconsistent
+fit during search gets one collision-checked 25 mm upward viewpoint change and
+a fresh localization attempt. Four stationary frames must agree. The subsequent
+Tag 0 check uses the same level constraint when the source required refitting.
+The independently checked dual-Tag pose supplies the grasp target.
+Camera mounting remains the station estimate. Dual-tag fitting verifies the
 CAD relationship and repeatability, not independent hand-eye accuracy. A clear
 workcell and supervised first run are necessary: monocular YOLO rectangles do
 not provide 3D obstacle geometry, and these CAD collision objects do not model

@@ -14,7 +14,7 @@ from robotending.arm.gripper import GripServo
 from robotending.operator.handling import Handling
 from robotending.operator.handling_geometry import (TAG_CAD, board_observation, board_from_record,
                                                     grip_pose, look_pose, TIP_CAD, search_from_record,
-                                                    downward_view, tag_mount)
+                                                    downward_view, tabletop_pose, tag_mount)
 from robotending.operator.handling_motion import retime, pose_message
 from robotending.operator.motion import ARM
 
@@ -158,6 +158,20 @@ def test_manual_point_is_only_a_search_hint_and_accepts_measured_table_height():
     with pytest.raises(ValueError): hint.confirm(observed)
 
 
+def test_tabletop_refit_recovers_from_tilted_initial_estimate_and_checks_pixels():
+    image, relative = frame({0: 1, 2: 2})
+    base_camera = np.linalg.inv(relative)
+    initial = np.eye(4)
+    initial[:3, :3] = cv2.Rodrigues(np.radians([10.9, 0., 0.]))[0]
+    initial[:3, 3] = [.006, -.010, .003]
+    corrected, tilt = tabletop_pose(initial, base_camera, image, (0, 2), {0: 1, 2: 2}, 462.)
+    np.testing.assert_allclose(corrected, np.eye(4), atol=1e-6)
+    assert tilt == pytest.approx(10.9)
+    # A camera physically viewing the tilted board does not support a level fit.
+    with pytest.raises(ValueError, match="角点不一致"):
+        tabletop_pose(initial, initial @ base_camera, image, (0, 2), {0: 1, 2: 2}, 462.)
+
+
 @pytest.mark.parametrize("visible_after_tilt", [True, False])
 def test_manual_search_aligns_raises_and_looks_down_without_initial_tags(monkeypatch, visible_after_tilt):
     import asyncio
@@ -217,7 +231,7 @@ def test_losing_fixture_and_closing_to_empty_target_stops_the_cycle(tmp_path):
     task.owner.halt.assert_called_once()
 
 
-@pytest.mark.parametrize("contact", [True, False])
+@pytest.mark.parametrize("contact", [True, False, "save_error"])
 @pytest.mark.parametrize("manual", [True, False])
 def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed_contact(tmp_path, monkeypatch, contact, manual):
     import rclpy
@@ -251,6 +265,7 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
     class Entry:
         def __init__(self, task, board): self.task, self.board = task, board
         async def run(self):
+            np.testing.assert_allclose(self.board, saved["boardTransform"])
             self.task.set_stage("inserting", "入槽")
             await self.task.motion.move(grip_pose(self.board), cartesian=True)
             return self.board.copy()
@@ -259,7 +274,6 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
         def ready(self): return True
         async def setup(self, *a, **k): pass
         async def search(self): calls.append(("search_scene", None))
-        async def adjust(self, *a): pass
         async def contacts(self, *a): pass
         async def attach(self): calls.append(("attached", None))
         async def detach(self, *a): calls.append(("detached", None))
@@ -280,16 +294,26 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
                   transform=(board@TAG_CAD[2]).tolist(), camera="ugreen")
     if manual:
         record = dict(source="manual-search", frame="base_link", confirmed=True,searchPoint=[.25,0.,.6])
-    node.locations = SimpleNamespace(store=SimpleNamespace(load=lambda: {"fixture":record}))
+    saved = {}
+    def save_visual_fixes(expected, fixes):
+        assert expected == {"fixture": record} and list(fixes) == ["fixture"]
+        if contact == "save_error": raise ValueError("database offline")
+        saved.update(fixes["fixture"])
+        calls.append(("saved", None))
+    node.locations = SimpleNamespace(store=SimpleNamespace(load=lambda: {"fixture":record}, save_visual_fixes=save_visual_fixes))
     def mode(_):
         node.mode="rviz"
         result=Future(executor=executor); result.set_result(SimpleNamespace(success=True)); return result
     node.service_clients={"mode":SimpleNamespace(call_async=mode)}
     task=Handling(node); task.payload_file=tmp_path/"payload.json"
-    async def observed(*a, **k): return board.copy()
+    async def observed(*a, **k):
+        single = board.copy()
+        single[0, 3] += .003
+        return single
     async def find(hint, **options):
         assert (hint.board is None) == manual
         calls.append(("located", None))
+        task.observation = dict(boardTransform=board.tolist(), tabletopRefit=False)
         return board.copy()
     task.find,task.observe=find,observed
     task.pause=instant
@@ -300,7 +324,10 @@ def test_executor_returns_fixture_only_after_confirmed_grip_and_preserves_failed
         executor.spin_until_future_complete(task.running,timeout_sec=5)
         assert task.running.done()
         stages=[stage for stage,_ in calls]
-        assert stages.index("located") < stages.index("grip") < stages.index("center_tag0") < stages.index("inserting")
+        if contact == "save_error":
+            assert "database offline" in task.error and "grip" not in stages
+            return
+        assert stages.index("located") < stages.index("saved") < stages.index("grip") < stages.index("center_tag0") < stages.index("inserting")
         assert next(value for stage,value in calls if stage=="grip") == .057
         assert configured["reads"] == 1 and task.speed_deg_s == 6.5
         if contact:
@@ -333,6 +360,31 @@ def test_visible_but_invalid_pose_does_not_restart_downward_search():
     with pytest.raises(ValueError,match="已识别 AprilTag，但定位未通过"):
         asyncio.run(task.find(hint))
     assert moves == ["aligning"]
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+def test_tabletop_mismatch_gets_one_higher_view_before_contact(recovers):
+    import asyncio
+    from robotending.operator.handling_geometry import TabletopMismatch
+    from unittest.mock import AsyncMock
+    task = Handling.__new__(Handling)
+    model = SimpleNamespace(offset=np.zeros(3), basis=np.eye(3),
+        camera=lambda q:(np.array([.3,0,.3]),np.eye(3),None,None))
+    task.owner = SimpleNamespace(snapshot_model=model, snapshot_limits=[(-3,3)]*6)
+    task.motion = SimpleNamespace(q=lambda:np.zeros(6), move=AsyncMock())
+    task.view = SimpleNamespace(sample=AsyncMock(), center=AsyncMock())
+    board = np.eye(4)
+    board[0, 3] = .3
+    task.observe = AsyncMock(side_effect=[TabletopMismatch("倾角"), board if recovers else TabletopMismatch("倾角")])
+    hint = search_from_record(dict(source="manual-search",frame="base_link",confirmed=True,searchPoint=[.3,0,.7]))
+    if recovers:
+        np.testing.assert_allclose(asyncio.run(task.find(hint)), board)
+    else:
+        with pytest.raises(TabletopMismatch): asyncio.run(task.find(hint))
+    assert task.motion.move.await_count == 2
+    retreat = task.motion.move.await_args
+    np.testing.assert_allclose(retreat.args[0][:3,3], [.3,0,.325])
+    assert retreat.kwargs == {"cartesian": True}
 
 
 @pytest.mark.parametrize("offset",[12.,30.])

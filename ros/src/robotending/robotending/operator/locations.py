@@ -80,10 +80,19 @@ class Locations:
         result = {}
         for key, record in records.items():
             item = dict(record)
-            if reference is not None:
+            fix = record.get("visualFix")
+            current = reference
+            if fix and current is None and "reference" in record:
+                current = np.array(record["reference"])
+            if current is not None:
                 manual = record.get("source") == "manual-search"
-                basis = Locations.horizontal(reference) if manual else reference
-                position = np.array(record["searchPoint"]) if manual else np.array(record["transform"])[:3, 3]
+                basis = Locations.horizontal(current) if manual or fix else current
+                if fix:
+                    position = np.array(fix["boardTransform"])[:3, 3]
+                elif manual:
+                    position = np.array(record["searchPoint"])
+                else:
+                    position = np.array(record["transform"])[:3, 3]
                 point = basis[:3, :3].T @ (position - basis[:3, 3])
                 item["point"] = {"x": float(-point[1] * 1000), "y": float(point[0] * 1000)}
             result[key] = item

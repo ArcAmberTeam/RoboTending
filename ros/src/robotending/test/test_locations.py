@@ -123,6 +123,23 @@ def test_manual_search_begin_rejects_motion_and_stale_feedback():
     finally: service.close()
 
 
+def test_radar_uses_latest_visual_fix_in_live_and_offline_frames():
+    store, node = MemoryStore(), owner()
+    service = Locations(store)
+    try:
+        draft = service.begin(node, {"location": "fixture"})
+        result(service.save(node, dict(location="fixture", draft=draft["draft"], xMm=100., yMm=300.)))
+        board = np.eye(4)
+        board[:3, 3] = [.35, .14, .05]
+        store.records["fixture"]["visualFix"] = dict(frame="base_link", boardTransform=board.tolist())
+        for age in (0., 2.):
+            node.joints_at = time.monotonic() - age
+            record = result(service.state(node))["locations"]["fixture"]
+            assert record["point"] == pytest.approx({"x":60., "y":250.})
+            np.testing.assert_allclose(record["searchPoint"], [.4,.1,.3])
+    finally: service.close()
+
+
 @pytest.mark.parametrize("problem", ["stale", "moving", "enabled_moving", "tracking", "mismatch", "resolution", "tag", "duplicate", "busy"])
 def test_rejects_unusable_tag_samples_without_writing(problem):
     store, node = MemoryStore(), owner()
