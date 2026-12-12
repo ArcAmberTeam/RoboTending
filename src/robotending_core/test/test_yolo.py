@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -44,7 +44,17 @@ class VisionTest(unittest.TestCase):
         self.assertEqual(image[5, 15].tolist(), [0, 0, 255])
         self.assertEqual(image[50, 60].tolist(), [0, 255, 0])
         self.assertEqual(int(original.sum()), 0)
-        self.assertEqual(image[40, 60].tolist(), [0, 0, 0])
+        with patch("cv2.putText", wraps=cv2.putText) as labels:
+            annotate(np.zeros((480, 640, 3), np.uint8),
+                [{"x": 5, "y": 5, "width": 20, "height": 20, "label": "person"}],
+                [{"id": i, "corners": [(580, y), (620, y), (620, y+40), (580, y+40)]}
+                 for i, y in [(0, 2), (2, 430), (3, 200)]])
+        self.assertEqual([call.args[1] for call in labels.call_args_list],
+                         ["AprilTag 0", "AprilTag 0", "AprilTag 2", "AprilTag 2"])
+        for call in labels.call_args_list:
+            width, height = cv2.getTextSize(call.args[1], cv2.FONT_HERSHEY_SIMPLEX, .5, 1)[0]
+            x, y = call.args[2]
+            self.assertTrue(0 <= x <= 640-width and height <= y < 480)
 
     def test_inference_size_changes_the_actual_input_tensor(self):
         network = Mock()

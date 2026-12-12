@@ -35,6 +35,7 @@ pub(super) fn request() -> Result<Reply, String> {
         "vision_state",
         "camera_view_set",
         "calibration_state",
+        "calibration_begin",
         "calibration_preview",
         "calibration_save",
         "yolo_enable",

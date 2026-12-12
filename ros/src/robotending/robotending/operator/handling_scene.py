@@ -46,7 +46,7 @@ class HandlingScene:
         result = await self.task.wait(self.apply.call_async(ApplyPlanningScene.Request(scene=scene)), 8)
         if not result.success: raise ValueError("MoveIt 未接受夹具碰撞场景")
 
-    async def setup(self, board, *, fixture=True, destination=None):
+    async def setup(self, board, *, fixture=True, destination=None, dock=None):
         self.board = board.copy()
         if not self.meshes: await self.task.compute(self.load)
         current = await self.task.wait(self.get.call_async(GetPlanningScene.Request(
@@ -57,11 +57,12 @@ class HandlingScene:
                 for body in current.scene.robot_state.attached_collision_objects):
             scene.robot_state.attached_collision_objects = [AttachedCollisionObject(link_name="gripper_tcp",
                 object=CollisionObject(id=PREFIX+"fixture", operation=CollisionObject.REMOVE))]
-        scene.world.collision_objects = [self.body("dock", board)]
+        support = board if dock is None else dock
+        scene.world.collision_objects = [self.body("dock", support)]
         if fixture: scene.world.collision_objects.append(self.body("fixture", board))
         # The CAD mounting surface is the tabletop. The table extends below it.
-        table_pose = board.copy()
-        table_pose[:3, 3] -= board[:3, 2]*.01
+        table_pose = support.copy()
+        table_pose[:3, 3] -= support[:3, 2]*.01
         table = CollisionObject(id=PREFIX+"table", operation=CollisionObject.ADD,
             primitives=[SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[1.4, 1.4, .02])],
             primitive_poses=[pose_message(table_pose)])
@@ -74,6 +75,23 @@ class HandlingScene:
             scene.world.collision_objects.append(CollisionObject(id=PREFIX+"destination", operation=CollisionObject.REMOVE))
         await self.submit(scene)
         await self.contacts(False)
+
+    async def search(self):
+        """Discard stale workpiece estimates, preserving measured table/environment."""
+        current = await self.task.wait(self.get.call_async(GetPlanningScene.Request(
+            components=PlanningSceneComponents(components=(PlanningSceneComponents.WORLD_OBJECT_NAMES
+                                                         | PlanningSceneComponents.ROBOT_STATE_ATTACHED_OBJECTS)))), 5)
+        if self.task.loaded: raise ValueError("仍持有夹具，不能重新搜索")
+        scene = PlanningScene()
+        if any(body.object.id == PREFIX+"fixture" for body in current.scene.robot_state.attached_collision_objects):
+            scene.robot_state.attached_collision_objects = [AttachedCollisionObject(link_name="gripper_tcp",
+                object=CollisionObject(id=PREFIX+"fixture", operation=CollisionObject.REMOVE))]
+        scene.world.collision_objects = [CollisionObject(id=body.id, operation=CollisionObject.REMOVE)
+            for body in current.scene.world.collision_objects
+            if body.id in {PREFIX+"dock", PREFIX+"fixture", PREFIX+"destination"}]
+        await self.submit(scene)
+        await self.contacts(False)
+        self.board, self.attached = None, False
 
     async def contacts(self, fingers):
         response = await self.task.wait(self.get.call_async(GetPlanningScene.Request(
@@ -91,12 +109,6 @@ class HandlingScene:
             a, b = matrix.entry_names.index(first), matrix.entry_names.index(second)
             matrix.entry_values[a].enabled[b] = matrix.entry_values[b].enabled[a] = allowed
         await self.submit(PlanningScene(allowed_collision_matrix=matrix))
-
-    async def adjust(self, board):
-        scene = PlanningScene()
-        scene.world.collision_objects = [self.body("dock", board), self.body("fixture", board)]
-        await self.submit(scene)
-        self.board = board.copy()
 
     async def attach(self):
         transform = np.linalg.inv(tcp(self.task.owner.snapshot_model, self.task.motion.q())[0])@self.board

@@ -143,9 +143,9 @@ class GripperDrive:
         self.hold()
         self.finish(message=reason)
 
-    def disable(self):
+    def disable(self, *, force=False):
         self.epoch += 1
         self.finish(message="夹爪已失能")
-        if self.powered: self.owner.arm.motors[6].disable()
+        if self.powered or force: self.owner.arm.motors[6].disable()
         self.powered = False
         self.servo = None

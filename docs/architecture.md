@@ -29,3 +29,7 @@ Python 依赖方向为 ROS 节点 → 核心算法。核心包可单独安装，
 从 `app/management/desktop` 运行 `npm run check`，检查 TypeScript 类型、模块公共入口、依赖方向与循环。
 
 ROS 包基于 Seeed 的 `87780c6a5c2fb43b55ddebda5eac375ceb9c5a40`，本仓库保留了现场配置。核心算法使用的上游模型和 ROS 运行时的 DM 模型拥有不同的 URDF，分别随各自的包安装。[Seeed 上游版本](https://github.com/Seeed-Projects/reBotArmController_ROS2/tree/87780c6a5c2fb43b55ddebda5eac375ceb9c5a40)
+
+取放速度由 Go 的 `internal/handlingconfig` 通过 Unix socket 读写本地 MySQL。
+前端仍仅调用 ManagerAPI；ROS 在任务开始前读取同一设置并固定本轮速度，
+继续独占轨迹规划、限位、运动执行和 CAN 控制。标定位置仍沿用 ROS 的存储适配器。

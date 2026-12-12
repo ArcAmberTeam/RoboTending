@@ -29,17 +29,23 @@ start below. The internal begin action is not exposed by the Go HTTP allowlist.
 Canceled/expired run IDs cannot begin again. Stop is independent of the Go
 startup lock, cancels accepted and late ROS goals, requests position hold and
 never opens a held fixture. Loss of the operator heartbeat (3 seconds), camera,
-fresh joints, or expected control mode also stops the cycle. No automatic resume.
+fresh joints, or expected control mode also stops the cycle. A stopped task never
+automatically resumes. A live image edge correction is a phase of the active run,
+not a task stop or a new run.
 
 ## Geometry and requirements
 
 The three locations describe identical PickDock bases, as confirmed by the
 operator. `pickup_test` requires **only fixture**. `collect` requires fixture and
-output_tray; `feed` requires input_tray and fixture. Saved MySQL locations are
-rough search references (`motionReady=false`), not executable grasp poses.
+output_tray; `feed` requires input_tray and fixture. A manually confirmed radar
+point (`source=manual-search`) is sufficient even when no Tags are visible during
+calibration. Saved MySQL locations are rough search references (`motionReady=false`),
+not executable grasp poses. The marker's Z is never interpreted as table height.
 Both 40 mm, 25h9 Tags 0 and 2 are reacquired in fresh, stationary camera frames.
-The source assembly pose is fitted jointly from all eight corners; the two Tags
-are on perpendicular faces. The grasp is not their midpoint. The selected
+ROS triangulates the decoded corners in the base frame across distinct camera positions.
+Tag 0 locates the removable cassette and Tag 2 locates the dock. Each square may
+have one of four printed orientations. The CAD geometry resolves the pairing.
+The selected
 UGREEN gripper camera must use 480p and the configured camera mounting estimate.
 Display FOV settings never change motion geometry.
 
@@ -56,14 +62,34 @@ The 14 mm locating peg must be cleared before horizontal motion.
 
 1. Confirm enabled stationary feedback, camera, MySQL references and planning
    services. Do not issue enable implicitly.
-2. Align joint 1 to the fixture bearing, raise the tool, then look for both Tags.
-   If needed, try bounded downward wrist steps and reachable oblique viewpoints.
-   A missing Tag or unreachable/colliding path stops the task.
-3. Fully open to 57 mm, approach above the slots, descend in 5 mm segments.
-   Tag 2 remains the shelf reference when the vertical Tag 0 is occluded.
-   Live XY corrections are limited to 1.5 mm per segment and 12 mm total;
-   inconsistent depth/orientation or unavailable vision stops descent. The final
-   alignment must converge within 2 mm before closing.
+2. Align joint 1 to the marker bearing, raise the actual tool by 40–80 mm for a
+   manual point, then look for both Tags. If needed, pitch the camera down in
+   bounded steps while keeping the raised TCP position fixed. Manual searches
+   do not manufacture a CAD pose or descend toward an assumed table height.
+   Once the selected tags are visible, the measured XYZ and orientation supersede
+   the search hint. Independent viewpoints supply the grasp coordinates.
+3. Commit the measured source and any destination to MySQL before opening the
+   gripper. If an operator has changed either reference, restart localization.
+   MoveIt and the radar use the saved board origin. The next run searches from
+   that location and observes the workpiece again.
+   Fully open to 57 mm and require a reached result with measured opening ≥56.5 mm.
+   Confirm the cassette again against the live camera before entry.
+   The grasp lifts the entire Tag 0 cassette (black housing and white jaws).
+   Its 98 mm housing cannot fit inside the 57 mm gripper: use the 40 mm top-access
+   pockets. Move to 40 mm in front of the pocket center at 60 mm above the grasp,
+   translate horizontally over the pockets, then insert downward. The closed
+   front wall is never treated as an entrance.
+   MoveIt checks the whole entry with 3 mm interpolation, executed as one action
+   rather than stopping/restarting every 5 mm. The total entry travel is ≤250 mm.
+   During that action, new camera frames are matched to joint feedback within
+   80 ms. ROS compares observed sight lines to the expected three-dimensional
+   tag corners. A change cancels the in-flight plan. With the fingers outside
+   the contact region, ROS localizes again, commits the new fix and replans.
+   Close-range clipping, grazing angles and back-facing markers may make both
+   Tags disappear along this known path; this no longer restarts searching.
+   Stale/invalid images still stop immediately. Losing both Tags is not a grasp
+   trigger. Closing requires the measured tool within 1 mm / 0.8° of the target,
+   a still-open gripper, and two fresh verified frames after arrival.
 4. Close with a bounded 0.2 Nm motor torque; confirm sustained contact and a
    measured 37–43 mm opening. An empty close is a failure, never a successful pick.
 5. Attach the cassette collision mesh, lift 60 mm to unseat the locating peg,
@@ -73,10 +99,19 @@ The 14 mm locating peg must be cleared before horizontal motion.
    retreat vertically and enter hold. Each transition follows an action result
    and measured position, never a fixed sleep presented as successful motion.
 
-MoveIt checks the table, base and cassette meshes as well as the robot. Only
+After localization, MoveIt checks the measured table, base and cassette meshes
+as well as the robot. Before first localization, search preserves existing
+environment objects and checks the robot; no fictitious fixture/table pose is
+inserted from the manual marker. Only
 finger/fixture contact while gripping and fixture/base mating contact are
-allowed. Arm/gripper body collisions remain prohibited. Gross paths are limited
-to 4°/s; insertion/unseating/seating paths to 2°/s and 5 mm/s. These are planned
+allowed. Arm/gripper body collisions remain prohibited. Go persists the requested joint speed (1–14°/s, default 14°/s) in local MySQL
+`handling_settings`. ROS reads and validates it before any motion on every run;
+unavailable or invalid database data aborts startup. It freezes that value for
+the entire run. Gross paths use the smaller of the saved rate and the driver ceiling of 10°/s; fine Cartesian paths use half
+that value. Local acceleration and braking ramps ease starts and stops and slow down at
+sharp bends. Every original collision-checked joint segment is retained.
+Time stretching bounds 20 Hz command speed changes (at most 4°/s² for gross
+motion, half for fine motion, reduced for slower settings). Cartesian translation scales from 5 mm/s at 4°/s to 17.5 mm/s at 14°/s. These are planned
 limits; the physical driver retains its feedback, following-error and thermal
 checks. The gripper's runtime MIT controller bounds torque, slew and duration,
 without storing motor parameters or changing zero offsets.
@@ -88,9 +123,31 @@ fully open the gripper, and disable the arm. Then an explicit socket
 `{"action":"cycle_reset"}` clears the record; it sends no motion. The next
 scene setup removes only this feature's stale attachment.
 
+Each independent viewpoint combines four fresh stationary frames. MoveIt checks
+the small sideways and upward observation motions. ROS fits the rigid bodies to
+triangulated 3D corners and checks the predicted fingertip positions with each
+view left out in turn. The contact precision budget is 3 mm, half the CAD pocket
+floor clearance. Additional views replace older observations if the part moves.
+Inclination and pixel reprojection residuals do not terminate localization.
+An unavailable camera, inconclusive physical location across all reachable views,
+or an unsafe motion/contact state can still hold the arm.
 Camera mounting remains the station estimate. Dual-tag fitting verifies the
 CAD relationship and repeatability, not independent hand-eye accuracy. A clear
 workcell and supervised first run are necessary: monocular YOLO rectangles do
 not provide 3D obstacle geometry, and these CAD collision objects do not model
 unmeasured clutter. Hardware-free tests and planning checks cannot establish
 physical grasp success; that is verified by the operator's real fixture test.
+
+The operator state includes `returningZero` throughout mode acceptance and the
+zero-pose action. The existing `return_zero` command moves to calibrated joint
+zeros; it does not rewrite encoder zero offsets. The UI button is green while
+idle and red while that operation is pending/executing. Camera annotations keep
+objects unnamed/red and show decoded `AprilTag 0` / `AprilTag 2` in green.
+
+Go handles `handling_settings` (read) and `handling_settings_save` with
+`speedDegS` directly against MySQL; neither sends a station/motion command.
+Responses contain `speedDegS`, `minSpeedDegS` and `maxSpeedDegS`. The existing ROS
+`cycle_state` API includes the actual run's `speedDegS` (null before loading),
+also available through Rust CLI. The older tracking-mode `speed` action remains
+separate. Schema migration only inserts the initial 14°/s row when missing and
+never overwrites a saved speed on upgrade.

@@ -23,7 +23,7 @@ from std_msgs.msg import String
 from std_srvs.srv import SetBool, Trigger
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from robotending.arm.contract import (
-    ARM, ARM102_WAYPOINT, FEEDBACK_LIMIT_S, TAG_SPEED, TAG_TRAVEL, joint_limits,
+    ARM, ARM102_WAYPOINT, FEEDBACK_LIMIT_S, TAG_SPEED, TAG_TRAVEL, TRAJECTORY_SPEED_LIMIT_DEG_S, joint_limits,
 )
 from robotending_core.arm.tracking_limits import MAX_TAG_SPEED_DEG_S
 from robotending_core.arm.zero_offsets import JointZeroOffsets
@@ -206,7 +206,7 @@ class RealArm(Node):
         self.motion = motion or test_wrist
         self.test_wrist = test_wrist
         self.indices = (5,) if test_wrist else tuple(range(6))
-        self.speed = math.radians(2 if test_wrist else 10)
+        self.speed = math.radians(2 if test_wrist else TRAJECTORY_SPEED_LIMIT_DEG_S)
         self.limits = joint_limits()
         self.zero = JointZeroOffsets(zero_path, ARM)
         self.arm = None
@@ -339,6 +339,9 @@ class RealArm(Node):
         if not self.motion:
             response.message = "Read-only driver. Start it with --motion to enable joints."
             return response
+        if self.mode == "unmanaged":
+            response.message = "电机仍使能但驱动未接管，请支撑机械臂后先失能"
+            return response
         if self.granted or self.mode == "fault" or self.powered:
             response.message = "Already powered or faulted. Use hold or explicitly disable first."
             return response
@@ -377,7 +380,7 @@ class RealArm(Node):
         return response
 
     def on_adopt_hold(self, request, response):
-        if not self.motion or self.test_wrist or self.powered or self.granted or self.mode != "disabled":
+        if not self.motion or self.test_wrist or self.powered or self.granted or self.mode not in {"disabled", "unmanaged"}:
             response.message = "Requires an unarmed --motion driver."
             return response
         if not self.healthy() or not self.within_limits(self.planning_positions()):
@@ -420,24 +423,43 @@ class RealArm(Node):
         return response
 
     def on_disable(self, request, response):
+        if self.arm is None:
+            response.message = "CAN 未连接，无法确认电机失能"
+            return response
         if hasattr(self, "gripper"):
-            try: self.gripper.disable()
+            try: self.gripper.disable(force=not self.test_wrist)
             except RuntimeError as exc:
                 self.fault(str(exc))
                 response.message = str(exc)
                 return response
-        if self.powered:
-            try:
-                self.arm.disable(self.indices)
-            except RuntimeError as exc:
-                self.fault(str(exc))
-                response.message = str(exc)
-                return response
+        # An explicit off request also covers motors left powered by a previous
+        # driver. Local ownership flags are not evidence of physical power-off.
+        try:
+            self.arm.disable(self.indices)
+        except RuntimeError as exc:
+            self.fault(str(exc))
+            response.message = str(exc)
+            return response
         self.powered = self.granted = False
         self.finish(FollowJointTrajectory.Result.PATH_TOLERANCE_VIOLATED, "Drive disabled")
-        self.set_mode("disabled" if self.motion else "read_only")
-        response.success, response.message = True, self.mode
+        # Stay visibly powered until a subsequent CAN sample confirms zero
+        # status on every motor. Go waits for that mode/feedback confirmation.
+        self.set_mode("unmanaged")
+        response.success, response.message = True, "已发送失能命令，等待电机反馈确认"
         return response
+
+    def observe_unowned_power(self):
+        if self.powered or self.granted or self.mode not in {"disabled", "read_only", "unmanaged"}:
+            return
+        codes = [state.status_code for state in self.states]
+        if any(code not in (0, 1) for code in codes):
+            self.fault("电机状态异常，无法确认失能")
+            return
+        mode = "unmanaged" if any(code == 1 for code in codes) else "disabled" if self.motion else "read_only"
+        if self.mode != mode:
+            self.set_mode(mode)
+            if mode == "unmanaged":
+                self.motion_notice.publish(String(data="电机仍使能但驱动未接管，请支撑机械臂后先失能"))
 
     def on_tag_mode(self, request, response):
         return self.select_input_mode("tag" if request.data else "rviz", response)
@@ -726,6 +748,7 @@ class RealArm(Node):
             self.retry_at = now + 1.0
             return
         planning_pose = self.planning_positions()
+        self.observe_unowned_power()
         if self.granted:
             self.check_feedback(self.sample_at, planning_pose)
         finger = min(1.0, max(0.0, self.sample[6] / GRIPPER_OPEN_RAD)) * FINGER_RANGE_M

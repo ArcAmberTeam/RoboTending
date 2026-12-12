@@ -1,6 +1,7 @@
 """PickDock geometry in metres, derived from the user's FreeCAD assembly."""
 
 import math
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -10,6 +11,7 @@ from robotending_core.approach.whole_arm_approach import solve_bounded
 
 
 TAG_SIDE = .04
+TAG_CORNERS = np.array([[-.02, .02, 0], [.02, .02, 0], [.02, -.02, 0], [-.02, -.02, 0]])
 TAG_CAD = {
     0: compose_transform((-.011, -.0494, .0415), (math.pi/2, 0, 0)),
     2: compose_transform((0, -.098, .004)),
@@ -44,44 +46,59 @@ def board_from_record(record):
             or record.get("tagId") not in TAG_CAD or abs(record.get("tagSizeMm", 0)-40) > .01):
         raise ValueError("该工位需要使用 40 mm 的 25h9 Tag 0 或 2 标定")
     board = require_pose(record["transform"]) @ np.linalg.inv(TAG_CAD[record["tagId"]])
-    if board[2, 2] < .94 or not -.1 <= board[2, 3] <= .5:
-        raise ValueError("标定位姿与水平底座不一致，请重新标定夹具")
     return board
 
 
-def board_observation(frame, focal):
-    if (frame is None or not frame.frame_valid or frame.family != "25h9"
-            or (frame.image_width, frame.image_height) != (640, 480)):
-        raise ValueError("等待夹爪相机 480p 的 Tag 0 和 2")
-    object_points, image_points = [], []
-    corners = np.array([[-.02, .02, 0], [.02, .02, 0], [.02, -.02, 0], [-.02, -.02, 0]])
-    for tag_id in (0, 2):
-        matches = [tag for tag in frame.detections if tag.id == tag_id]
-        if len(matches) != 1 or matches[0].size_px < 24:
-            raise ValueError("需要同时看清 Tag 0 和 Tag 2")
-        tag = matches[0]
-        points = np.array([(c.x, c.y) for c in tag.corners], dtype=float)
-        if points.shape != (4, 2) or not np.all(np.isfinite(points)):
-            raise ValueError("Tag 四角数据无效")
-        if np.any(points < 3) or np.any(points > np.array([637, 477])):
-            raise ValueError("Tag 靠近画面边缘")
-        object_points.extend(corners@TAG_CAD[tag_id][:3, :3].T + TAG_CAD[tag_id][:3, 3])
-        image_points.extend(points)
-    objects, pixels = np.array(object_points), np.array(image_points)
-    intrinsic = np.array([[focal, 0, 320], [0, focal, 240], [0, 0, 1.]])
-    success, rotation, position = cv2.solvePnP(objects, pixels, intrinsic, np.zeros(5), flags=cv2.SOLVEPNP_SQPNP)
-    if not success: raise ValueError("双 Tag 定位失败")
-    rotation, position = cv2.solvePnPRefineLM(objects, pixels, intrinsic, np.zeros(5), rotation, position)
-    matrix = cv2.Rodrigues(rotation)[0]
-    camera_points = objects@matrix.T + position.reshape(3)
-    projected = cv2.projectPoints(objects, rotation, position, intrinsic, np.zeros(5))[0].reshape(-1, 2)
-    error = float(np.sqrt(np.mean(np.sum((projected-pixels)**2, axis=1))))
-    if (not np.all(np.isfinite(camera_points)) or np.min(camera_points[:, 2]) < .06
-            or np.max(camera_points[:, 2]) > .8 or error > 1.8):
-        raise ValueError("双 Tag 与夹具 CAD 几何不匹配，已停止下降")
-    pose = compose_transform()
-    pose[:3, :3], pose[:3, 3] = matrix, position.reshape(3)
-    return pose, error
+@dataclass(frozen=True)
+class SearchReference:
+    position: np.ndarray
+    board: np.ndarray | None = None
+
+    def confirm(self, observed):
+        if not -.1 <= observed[2, 3] <= .5:
+            raise ValueError("识别到的底座高度超出工位范围")
+
+
+def search_from_record(record):
+    if record.get("source") != "manual-search":
+        board = board_from_record(record)
+        hint = SearchReference(board[:3, 3].copy(), board)
+    else:
+        position = np.asarray(record.get("searchPoint"), dtype=float)
+        if (record.get("frame") != "base_link" or not record.get("confirmed")
+                or position.shape != (3,) or not np.all(np.isfinite(position))):
+            raise ValueError("搜索标点无效，请重新标定")
+        hint = SearchReference(position)
+    fix = record.get("visualFix")
+    if not fix:
+        return hint
+    if fix.get("frame") != "base_link":
+        raise ValueError("视觉标点坐标系无效")
+    measured = require_pose(fix["boardTransform"])
+    hint.confirm(measured)
+    return SearchReference(measured[:3, 3].copy(), measured if hint.board is not None else None)
+
+
+def downward_view(model, start, degrees, limits):
+    """Pitch the optical axis down while preserving the raised TCP position."""
+    pose = tcp(model, start)[0]
+    initial = model.camera(start)[1][2, 2]
+    candidates = []
+    for sign in (-1, 1):
+        q = np.array(start).copy()
+        q[3] += sign*math.radians(degrees)
+        if limits[3][0] <= q[3] <= limits[3][1]:
+            optical_z = model.camera(q)[1][2, 2]
+            if optical_z < initial-.01:
+                target = tcp(model, q)[0]
+                target[:3, 3] = pose[:3, 3]
+                candidates.append((optical_z, target))
+    if not candidates: raise ValueError("已达到低头搜索角度范围")
+    return min(candidates, key=lambda item: item[0])[1]
+
+
+def tag_mount(identifier, quarter_turns=0):
+    return TAG_CAD[identifier]@compose_transform(rpy=(0., 0., quarter_turns*math.pi/2))
 
 
 def look_pose(board, model, elevation=.18, distance=.10, inverted=False):

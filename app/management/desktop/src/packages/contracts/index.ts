@@ -75,8 +75,18 @@ export interface TagLocation {
   updatedAt: string;
   point?: RadarPoint;
 }
+export interface SearchLocation {
+  source: "manual-search";
+  frame: "base_link";
+  searchPoint: number[];
+  reference: number[][];
+  motionReady: false;
+  confirmed: true;
+  updatedAt: string;
+  point: RadarPoint;
+}
 export interface LocationSaved {
-  locations: Partial<Record<LocationId, TagLocation>>;
+  locations: Partial<Record<LocationId, TagLocation | SearchLocation>>;
   configured: boolean;
 }
 export interface LocationState extends LocationSaved {
@@ -88,8 +98,8 @@ export interface LocationState extends LocationSaved {
 export interface LocationDraft {
   draft: string;
   location: LocationId;
-  tagId: number;
-  family: string;
+  tagId?: number;
+  family?: string;
   point: RadarPoint;
 }
 export interface VisionState {
@@ -101,7 +111,9 @@ export interface VisionState {
   yolo: { model: string; enabled: boolean; ready: boolean; detecting: boolean; error: string };
   objects: { class_id: number; label: string; confidence: number; x: number; y: number; width: number; height: number }[];
 }
+export interface HandlingSettings { speedDegS: number; minSpeedDegS: number; maxSpeedDegS: number }
 export interface HandlingState {
+  speedDegS?: number | null;
   active: boolean;
   kind: "pickup_test" | "collect" | "feed" | "";
   stage: string;
@@ -109,10 +121,11 @@ export interface HandlingState {
   error: string;
   runId: string;
 }
-export type OperatorReply = OperatorState | CanBusState | CameraState | CameraResolutionState | CameraFrame | VisionState | LocationState | LocationSaved | LocationDraft | HandlingState | { accepted: boolean; selected?: string; resolution?: string; view?: CameraView };
-export type OperatorAction = "state" | "can_list" | "can_select" | "camera_list" | "camera_select" | "camera_resolutions" | "camera_resolution" | "camera_frame" | "vision_connect" | "vision_state" | "yolo_enable" | "camera_view_set" | "calibration_state" | "calibration_preview" | "calibration_save" | "pickup_test" | "collect" | "feed" | "cycle_stop" | "cycle_state" | "connect" | "enable" | "disable" | "hold" | "return_zero" | "snapshot" | "rviz_mode" | "tag" | "approach" | "arm102" | "zero" | "undo" | "target" | "speed" | "open_rviz" | "detach";
+export type OperatorReply = HandlingSettings | OperatorState | CanBusState | CameraState | CameraResolutionState | CameraFrame | VisionState | LocationState | LocationSaved | LocationDraft | HandlingState | { accepted: boolean; selected?: string; resolution?: string; view?: CameraView };
+export type OperatorAction = "handling_settings" | "handling_settings_save" | "state" | "can_list" | "can_select" | "camera_list" | "camera_select" | "camera_resolutions" | "camera_resolution" | "camera_frame" | "vision_connect" | "vision_state" | "yolo_enable" | "camera_view_set" | "calibration_state" | "calibration_begin" | "calibration_preview" | "calibration_save" | "pickup_test" | "collect" | "feed" | "cycle_stop" | "cycle_state" | "connect" | "enable" | "disable" | "hold" | "return_zero" | "snapshot" | "rviz_mode" | "tag" | "approach" | "arm102" | "zero" | "undo" | "target" | "speed" | "open_rviz" | "detach";
 export interface OperatorRequest {
   action: OperatorAction;
+  speedDegS?: number;
   size?: number;
   distance?: number;
   speed?: number;
@@ -133,6 +146,7 @@ export interface OperatorRequest {
   yMm?: number;
 }
 export interface OperatorState {
+  returningZero?: boolean;
   handling?: HandlingState;
   mode: string;
   modeLabel: string;

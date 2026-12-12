@@ -14,8 +14,24 @@ CREATE TABLE IF NOT EXISTS robotending.calibration_locations (
     payload JSON NOT NULL,
     updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
 );
+CREATE TABLE IF NOT EXISTS robotending.handling_settings (
+    id TINYINT PRIMARY KEY CHECK (id = 1),
+    speed_deg_s DOUBLE NOT NULL,
+    CONSTRAINT handling_speed_range CHECK (speed_deg_s BETWEEN 1 AND 14),
+    updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+);
+SET @upgrade_speed = IF(EXISTS(
+    SELECT 1 FROM information_schema.TABLE_CONSTRAINTS
+    WHERE CONSTRAINT_SCHEMA='robotending' AND TABLE_NAME='handling_settings'
+      AND CONSTRAINT_NAME='handling_settings_chk_2' AND CONSTRAINT_TYPE='CHECK'
+), 'ALTER TABLE robotending.handling_settings DROP CHECK handling_settings_chk_2, ADD CONSTRAINT handling_speed_range CHECK (speed_deg_s BETWEEN 1 AND 14)', 'SELECT 1');
+PREPARE upgrade_speed FROM @upgrade_speed;
+EXECUTE upgrade_speed;
+DEALLOCATE PREPARE upgrade_speed;
+INSERT IGNORE INTO robotending.handling_settings (id, speed_deg_s) VALUES (1, 14);
 CREATE USER IF NOT EXISTS '$database_user'@'localhost' IDENTIFIED WITH auth_socket AS '$operator_user';
 GRANT SELECT, INSERT, UPDATE ON robotending.calibration_locations TO '$database_user'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON robotending.handling_settings TO '$database_user'@'localhost';
 SQL
 runuser -u "$operator_user" -- mysql --protocol=socket -u "$database_user" robotending \
     -e 'SELECT COUNT(*) AS saved_locations FROM calibration_locations;'

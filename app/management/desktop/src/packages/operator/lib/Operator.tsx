@@ -3,11 +3,13 @@ import type { ManagerAPI, OperatorState } from "../../contracts";
 import { Card } from "../../ui/card";
 import { NoticeDialog, type Notice } from "../../ui/notice-dialog";
 import { Switch } from "../../ui/switch";
+import { Button } from "../../ui/button";
 import "./operator.css";
 import { CanConnection } from "./CanConnection";
 import { CameraConnection } from "./CameraConnection";
 import { CameraViewport } from "./CameraViewport";
 import { CalibrationPanel } from "./CalibrationPanel";
+import { HandlingSettings } from "./HandlingSettings";
 
 const RobotViewport = lazy(() => import("./RobotViewport").then((module) => ({ default: module.RobotViewport })));
 const enabledModes = new Set(["hold", "rviz", "tag", "tag_approach", "arm102"]);
@@ -19,6 +21,8 @@ export function Operator({ api }: { api: ManagerAPI }) {
   const startup = useRef<{ api: ManagerAPI; result: ReturnType<ManagerAPI["operator"]> } | null>(null);
   const [pending, setPending] = useState<"enable" | "disable">();
   const [enabled, setEnabled] = useState(false);
+  const [requestingHome, setRequestingHome] = useState(false);
+  const homeInFlight = useRef(false);
   const [selectingCan, setSelectingCan] = useState(false);
   const [selectingCamera, setSelectingCamera] = useState(false);
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -34,7 +38,7 @@ export function Operator({ api }: { api: ManagerAPI }) {
     setConnectionError("");
     // Never turn a missing or stale reading into an apparent motor power-off.
     if (updatePower && response.feedback) {
-      if (enabledModes.has(response.mode)) setEnabled(true);
+      if (enabledModes.has(response.mode) || response.mode === "unmanaged") setEnabled(true);
       else if (["disabled", "read_only"].includes(response.mode)) setEnabled(false);
     }
   }, []);
@@ -79,6 +83,26 @@ export function Operator({ api }: { api: ManagerAPI }) {
     }
   };
 
+  const returnHome = async () => {
+    if (homeInFlight.current || powerInFlight.current || !state?.allowed.return_zero) return;
+    homeInFlight.current = true;
+    powerRevision.current++;
+    setRequestingHome(true);
+    try {
+      await api.operator({ action: "return_zero" });
+      // Read after acceptance: a pre-click poll must not clear the red state.
+      const response = await api.operator({ action: "state", includeImage: false });
+      if (!("mode" in response)) throw new Error("回零状态响应无效");
+      acceptState(response);
+    } catch (error) {
+      report("回零失败", error instanceof Error ? error.message : String(error));
+    } finally {
+      homeInFlight.current = false;
+      powerRevision.current++;
+      setRequestingHome(false);
+    }
+  };
+
   useEffect(() => {
     let closed = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -107,6 +131,7 @@ export function Operator({ api }: { api: ManagerAPI }) {
   const powerLabel = connecting ? "正在连接…" : pending ? pending === "enable" ? "正在使能…" : "正在失能…"
     : !state ? "未连接" : state.mode === "fault" ? "故障"
     : !state.feedback ? "反馈中断"
+    : state.mode === "unmanaged" ? "电机仍使能，请先失能"
     : !enabledModes.has(state.mode) && !["disabled", "read_only"].includes(state.mode) ? "状态未知"
     : enabled ? "使能" : "未使能";
 
@@ -119,15 +144,20 @@ export function Operator({ api }: { api: ManagerAPI }) {
       <div className="operator-connections" aria-label="连接列表">
         <div className="operator-power">
           <Switch aria-label="机械臂使能" aria-describedby="arm-power-status" checked={enabled}
-            disabled={Boolean(connecting || pending || selectingCan || selectingCamera || state?.busy)} aria-busy={Boolean(connecting || pending)}
+            disabled={Boolean(connecting || pending || requestingHome || selectingCan || selectingCamera || state?.busy)} aria-busy={Boolean(connecting || pending)}
             onCheckedChange={(checked) => void setPower(checked)} />
           <span id="arm-power-status" role="status" title={connectionError || undefined}>{powerLabel}</span>
+          <Button type="button" className="operator-home" data-active={requestingHome || !!state?.returningZero}
+            aria-busy={requestingHome || !!state?.returningZero}
+            disabled={Boolean(connecting || pending || selectingCan || selectingCamera || requestingHome || !state?.allowed.return_zero)}
+            onClick={() => void returnHome()}>{requestingHome || state?.returningZero ? "回零中" : "回零"}</Button>
         </div>
         <CanConnection api={api} locked={Boolean(connecting || pending || selectingCamera || state?.busy)}
           onBusy={setSelectingCan} onError={report} />
         <CameraConnection api={api} waiting={connecting} locked={Boolean(pending || selectingCan || state?.busy)}
           vision={state?.vision} onBusy={setSelectingCamera} onError={report} />
       </div>
+      <HandlingSettings api={api} locked={Boolean(pending || requestingHome || state?.busy)} onError={report} />
       <CalibrationPanel api={api} view={state?.vision?.view} operator={state} onError={report} />
     </Card>
     <NoticeDialog notice={notices[0]} onClose={() => setNotices((previous) => previous.slice(1))} />

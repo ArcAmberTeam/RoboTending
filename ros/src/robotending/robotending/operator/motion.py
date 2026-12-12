@@ -39,6 +39,7 @@ MUTATING = {"enable", "mode", "approach", "arm102"}
 MODES = {
     "hold": "保持姿态", "rviz": "RViz 手动", "tag": "Tag 对中", "tag_approach": "整臂接近",
     "disabled": "驱动失能", "read_only": "只读", "fault": "驱动故障",
+    "unmanaged": "电机仍使能，驱动未接管",
     "arm102": "reBot Arm 102",
 }
 PHASES = {

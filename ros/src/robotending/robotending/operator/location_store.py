@@ -29,3 +29,17 @@ class LocationStore:
                     "ON DUPLICATE KEY UPDATE payload = VALUES(payload)", (location, payload))
             db.commit()
         return self.load()
+
+    def save_visual_fixes(self, expected, fixes):
+        """Commit this cycle's fixes together unless an operator has re-marked a station."""
+        with self.connection() as db:
+            with db.cursor() as cursor:
+                for key in sorted(fixes):
+                    cursor.execute("SELECT payload FROM calibration_locations WHERE location=%s FOR UPDATE", (key,))
+                    row = cursor.fetchone()
+                    if row is None or json.loads(row[0]) != expected[key]:
+                        raise ValueError("标定点已更改，请重新启动取放")
+                    record = {**expected[key], "visualFix": fixes[key]}
+                    cursor.execute("UPDATE calibration_locations SET payload=%s WHERE location=%s",
+                                   (json.dumps(record, allow_nan=False), key))
+            db.commit()

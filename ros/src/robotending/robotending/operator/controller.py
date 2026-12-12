@@ -73,7 +73,7 @@ class Operator(Monitor):
         motion = self.motion_action.server_is_ready()
         return {
             "enable": self.mode == "disabled" and feedback and not busy and self.ready("enable"),
-            "disable": self.mode in ACTIVE | {"fault"} and not busy and self.ready("disable"),
+            "disable": self.mode in ACTIVE | {"fault", "unmanaged"} and not busy and self.ready("disable"),
             "hold": self.ready("hold") and self.mode not in {"disabled", "read_only"},
             "return_zero": operational and moveit and motion and self.ready("mode"),
             "snapshot": operational and self.mode == "hold" and moveit and motion,
@@ -198,6 +198,9 @@ class Operator(Monitor):
             "mode": self.mode, "modeLabel": MODES.get(self.mode, "等待驱动连接"),
             "phase": phase, "phaseColor": phase_color, "notice": self.notice, "noticeColor": self.notice_color,
             "busy": busy, "allowed": allowed, "feedback": feedback,
+            "returningZero": bool((self.planned_motion is not None and self.planned_motion.snapshot is None)
+                or (self.command is not None and self.command.next_command is not None
+                    and self.command.next_command[0] == "return_zero")),
             "moveit": self.collision.service_is_ready(), "image": self.camera(now) if include_image else None,
             "vision": self.vision.state(),
             "handling": self.handling.state(),
@@ -235,6 +238,7 @@ class Operator(Monitor):
                 "state", "camera_frame", "vision_state", "camera_list", "camera_resolutions", "can_list", "calibration_state"}:
             raise ValueError("取放任务执行中，请先停止任务")
         if action == "calibration_state": return self.locations.state(self)
+        if action == "calibration_begin": return self.locations.begin(self, request)
         if action == "calibration_preview": return self.locations.capture(self, request)
         if action == "calibration_save": return self.locations.save(self, request)
         if action in {"camera_list", "camera_select", "camera_resolutions", "camera_resolution", "vision_state", "yolo_enable", "camera_view_set"}:
