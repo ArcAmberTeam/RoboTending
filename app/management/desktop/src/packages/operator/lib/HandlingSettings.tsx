@@ -4,7 +4,7 @@ import type { HandlingSettings as Settings, ManagerAPI } from "../../contracts";
 export function HandlingSettings({ api, locked, onError }: { api: ManagerAPI; locked: boolean;
   onError: (title: string, message: string) => void }) {
   const [settings, setSettings] = useState<Settings>();
-  const [speed, setSpeed] = useState("4");
+  const [speed, setSpeed] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -44,10 +44,10 @@ export function HandlingSettings({ api, locked, onError }: { api: ManagerAPI; lo
   };
   return <div className="operator-settings">
     <form className="handling-speed" aria-busy={loading || saving} onSubmit={(event) => { event.preventDefault(); void save(); }}>
-      <label htmlFor="handling-speed">机械臂速度</label>
+      <label htmlFor="handling-speed">取放基准速度</label>
       <div className="handling-speed-input">
         <input id="handling-speed" type="number" inputMode="decimal" required min={settings?.minSpeedDegS ?? 1}
-          max={settings?.maxSpeedDegS ?? 10} step="0.1" value={speed} aria-label="机械臂速度（度每秒）"
+          max={settings?.maxSpeedDegS ?? 14} step="0.1" value={speed} aria-label="取放基准速度（度每秒）"
           title={loadError || undefined} disabled={loading || saving || locked || !settings} onChange={(event) => setSpeed(event.target.value)} />
         <span>°/s</span>
       </div>

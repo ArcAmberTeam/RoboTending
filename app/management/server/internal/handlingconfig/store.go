@@ -14,9 +14,9 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-const DefaultSpeed = 4.0
+const DefaultSpeed = 14.0
 const MinSpeed = 1.0
-const MaxSpeed = 10.0 // The physical driver's existing six-axis speed ceiling.
+const MaxSpeed = 14.0 // Requested handling rate; ROS also applies the physical trajectory limit.
 
 type Settings struct {
 	SpeedDegS    float64 `json:"speedDegS"`

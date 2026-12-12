@@ -143,7 +143,7 @@ def test_failed_centering_cannot_repeat_without_bound(monkeypatch):
     task = Task((.27,0,0))
     async def stalled(*args, **kwargs): task.calls.append("stalled")
     task.motion.move = stalled
-    with pytest.raises(ValueError, match="对中未产生预期进展"):
+    with pytest.raises(ValueError, match="无法继续对中"):
         asyncio.run(task.view.center())
     assert len(task.calls) == 3
 

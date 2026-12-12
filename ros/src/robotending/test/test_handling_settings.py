@@ -24,21 +24,21 @@ class DB:
 
 def test_ros_reloads_the_mysql_value_and_never_uses_a_stale_cache():
     db=DB(None); settings=HandlingSettings(lambda:db)
-    assert settings.load()==4.
+    assert settings.load()==14.
     db.row=(6.5,); assert settings.load()==6.5
     db.row=(3.,); assert settings.load()==3.
-    db.row=(11.,)
+    db.row=(15.,)
     with pytest.raises(ValueError): settings.load()
     def unavailable(): raise OSError("offline")
     with pytest.raises(ValueError,match="MySQL"): HandlingSettings(unavailable).load()
 
 
-@pytest.mark.parametrize("value",[0.,10.1,True,None,math.nan,math.inf,"4"])
+@pytest.mark.parametrize("value",[0.,14.1,True,None,math.nan,math.inf,"4"])
 def test_invalid_speed_cannot_reach_retiming(value):
     with pytest.raises(ValueError): validate_speed(value)
 
 
-@pytest.mark.parametrize("speed",[1.,4.,6.5,10.])
+@pytest.mark.parametrize("speed",[1.,4.,6.5,10.,14.])
 @pytest.mark.parametrize("fine",[False,True])
 def test_saved_speed_controls_trajectory_duration(speed,fine):
     model=NS(offset=np.zeros(3),basis=np.eye(3),camera=lambda q:(np.zeros(3),np.eye(3),None,None))
@@ -49,7 +49,7 @@ def test_saved_speed_controls_trajectory_duration(speed,fine):
     positions=np.array([p.positions for p in timed.points])
     times=np.array([p.time_from_start.sec+p.time_from_start.nanosec/1e9 for p in timed.points])
     velocities=np.diff(positions,axis=0)/np.diff(times)[:,None]
-    limit=math.radians(speed*(.5 if fine else 1.))
+    limit=math.radians(min(10., speed*(.5 if fine else 1.)))
     assert np.max(np.abs(velocities)) <= limit+1e-6
     assert abs(velocities[0,0]) < limit*.05 and abs(velocities[-1,0]) < limit*.05
     assert np.all(np.diff(positions[:,0])>=-1e-12)

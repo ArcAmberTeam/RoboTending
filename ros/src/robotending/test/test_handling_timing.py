@@ -47,3 +47,21 @@ def test_many_collinear_waypoints_do_not_restart_at_each_knot():
     points=[(p.time_from_start.sec+p.time_from_start.nanosec/1e9,tuple(p.positions)) for p in timed.points]
     samples=np.array([interpolate(points,float(t)) for t in np.arange(duration*.35,duration*.65,.05)])
     assert np.min(np.diff(samples[:,0])/.05)>math.radians(2.5)
+
+
+def test_uneven_collinear_planner_knots_keep_a_steady_cruise_at_new_base_rate():
+    # Alternate long and very short samples along the same straight line.
+    q = np.cumsum([0.] + [.020, .0004]*85)
+    original = JointTrajectory(joint_names=list(ARM),points=[
+        JointTrajectoryPoint(positions=[v,0.,0.,0.,0.,0.]) for v in q])
+    model=NS(offset=np.zeros(3),basis=np.eye(3),camera=lambda q:(np.zeros(3),np.eye(3),None,None))
+    timed,total=retime(original,np.zeros(6),[(-2,2)]*6,model,speed_deg_s=14.)
+    points=[(p.time_from_start.sec+p.time_from_start.nanosec/1e9,tuple(p.positions)) for p in timed.points]
+    t=np.arange(0,total+.2,.05)
+    positions=np.array([interpolate([(0.,tuple(np.zeros(6))),*points],at)[0] for at in t])
+    velocities=np.diff(positions)/.05
+    assert velocities.max() <= math.radians(10)+1e-6
+    assert np.max(np.abs(np.diff(velocities)/.05)) <= math.radians(4)*1.15
+    # The commanded speed must not dip at each small planner knot.
+    middle = velocities[(t[:-1] > total*.4) & (t[:-1] < total*.6)]
+    assert middle.min() > .9*middle.max()

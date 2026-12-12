@@ -2,15 +2,15 @@
 import math
 from .location_store import connect
 
-DEFAULT_SPEED_DEG_S = 4.
+DEFAULT_SPEED_DEG_S = 14.
 MIN_SPEED_DEG_S = 1.
-MAX_SPEED_DEG_S = 10.
+MAX_SPEED_DEG_S = 14.
 
 
 def validate_speed(value):
     if (type(value) not in (float, int) or not math.isfinite(value)
             or not MIN_SPEED_DEG_S <= value <= MAX_SPEED_DEG_S):
-        raise ValueError("MySQL 机械臂速度必须为 1–10 °/s")
+        raise ValueError("MySQL 机械臂速度必须为 1–14 °/s")
     return float(value)
 
 

@@ -23,7 +23,7 @@ from std_msgs.msg import String
 from std_srvs.srv import SetBool, Trigger
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from robotending.arm.contract import (
-    ARM, ARM102_WAYPOINT, FEEDBACK_LIMIT_S, TAG_SPEED, TAG_TRAVEL, joint_limits,
+    ARM, ARM102_WAYPOINT, FEEDBACK_LIMIT_S, TAG_SPEED, TAG_TRAVEL, TRAJECTORY_SPEED_LIMIT_DEG_S, joint_limits,
 )
 from robotending_core.arm.tracking_limits import MAX_TAG_SPEED_DEG_S
 from robotending_core.arm.zero_offsets import JointZeroOffsets
@@ -206,7 +206,7 @@ class RealArm(Node):
         self.motion = motion or test_wrist
         self.test_wrist = test_wrist
         self.indices = (5,) if test_wrist else tuple(range(6))
-        self.speed = math.radians(2 if test_wrist else 10)
+        self.speed = math.radians(2 if test_wrist else TRAJECTORY_SPEED_LIMIT_DEG_S)
         self.limits = joint_limits()
         self.zero = JointZeroOffsets(zero_path, ARM)
         self.arm = None

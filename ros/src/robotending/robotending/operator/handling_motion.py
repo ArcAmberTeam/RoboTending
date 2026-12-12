@@ -13,7 +13,7 @@ from rclpy.action import ActionClient
 from rebotarm_msgs.action import Grip
 from sensor_msgs.msg import JointState
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
-from .motion import ARM
+from robotending.arm.contract import ARM, TRAJECTORY_SPEED_LIMIT_DEG_S
 from .handling_geometry import inverse, tcp
 from .handling_settings import DEFAULT_SPEED_DEG_S, validate_speed
 from .handling_timing import smooth_path
@@ -40,22 +40,22 @@ def retime(trajectory, start, limits, model, *, cartesian=False, speed_deg_s=DEF
     previous = np.array(start)
     path, intervals = [previous], []
     configured = validate_speed(speed_deg_s)
-    speed = math.radians(configured * (.5 if cartesian else 1.))
-    linear_speed = .005 * min(1., configured/DEFAULT_SPEED_DEG_S)
+    speed = math.radians(min(TRAJECTORY_SPEED_LIMIT_DEG_S, configured * (.5 if cartesian else 1.)))
+    linear_speed = .0175 * configured/DEFAULT_SPEED_DEG_S
     for point in points:
         if not np.all(np.isfinite(point)) or any(not lo <= p <= hi for p, (lo, hi) in zip(point, limits)):
             raise ValueError("规划轨迹超出真机软限位")
         delta = float(np.max(np.abs(point-previous)))
         if delta < 1e-7: continue
         if delta > .18: raise ValueError("规划关节步长过大")
-        dt = max(.04, delta/speed)
+        dt = delta/speed
         if cartesian:
             dt = max(dt, float(np.linalg.norm(tcp(model, point)[0][:3, 3]-tcp(model, previous)[0][:3, 3]))/linear_speed)
         path.append(point)
         intervals.append(dt)
         previous = point
     if sum(intervals) > 84.9: raise ValueError("单段运动超过 85 秒，请调整工位")
-    samples = smooth_path(path, intervals, math.radians(min(6., configured))*(.5 if cartesian else 1.)) if intervals else [(0., previous)]
+    samples = smooth_path(path, intervals, math.radians(min(4., configured))*(.5 if cartesian else 1.)) if intervals else [(0., previous)]
     elapsed = samples[-1][0]+.1
     if elapsed > 85: raise ValueError("单段运动超过 85 秒，请调整工位")
     if len(samples) > 1999: raise ValueError("平滑轨迹采样超过驱动上限")
@@ -64,6 +64,10 @@ def retime(trajectory, start, limits, model, *, cartesian=False, speed_deg_s=DEF
         result.points.append(JointTrajectoryPoint(positions=point.tolist(),
             time_from_start=Duration(sec=int(at), nanosec=int((at % 1)*1e9))))
     return result, elapsed
+
+
+class CartesianPathUnavailable(ValueError):
+    """MoveIt could not plan this candidate. No trajectory was dispatched."""
 
 
 class HandlingMotion:
@@ -98,7 +102,7 @@ class HandlingMotion:
             request.path_constraints = self.bounds()
             answer = await task.wait(self.cartesian.call_async(request), 12)
             if answer.error_code.val != 1 or answer.fraction < .999:
-                raise ValueError(f"直线取放路径不完整（{answer.fraction:.0%}），已保持")
+                raise CartesianPathUnavailable(f"直线取放路径不完整（{answer.fraction:.0%}），已保持")
             trajectory = answer.solution.joint_trajectory
         else:
             destination = target if np.shape(target) == (6,) else await task.compute(

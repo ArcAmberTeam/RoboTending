@@ -14,6 +14,10 @@ class TagsMissing(ValueError):
     """No complete decoded observation; distinct from an invalid grasp pose."""
 
 
+class ViewNotCentered(ValueError):
+    """This viewpoint cannot center the target. Another viewpoint may work."""
+
+
 @dataclass(frozen=True)
 class TagView:
     points: np.ndarray
@@ -126,7 +130,7 @@ class HandlingView:
                 if (len(history) < 3 or history[-1][0]-history[0][0] < .1
                         or np.max(np.ptp([q for _, q in history], axis=0)) > math.radians(.15)):
                     raise TagsMissing("等待机械臂停稳以确认 AprilTag")
-                if previous is not None and view.stamp != previous.stamp and np.linalg.norm(view.center-previous.center) < 4:
+                if previous is not None and view.stamp != previous.stamp:
                     return view
                 previous = view
             except TagsMissing as error:
@@ -144,11 +148,9 @@ class HandlingView:
             if view.centered: return view
             error = float(np.linalg.norm(view.error))
             stalled = stalled+1 if previous_error-error < 1 else 0
-            if stalled >= 3: raise ValueError("AprilTag 对中未产生预期进展，请检查相机安装与标定")
+            if stalled >= 3: raise ViewNotCentered("当前视角无法继续对中 AprilTag")
             previous_error = error
             joints = task.motion.q()
-            if np.max(np.abs(joints-start)) > math.radians(40):
-                raise ValueError("AprilTag 对中超出本次小步调整范围")
             target = None
             for angle in (2., 1., .5):
                 candidate = center_pose(owner.snapshot_model, joints, view, owner.focal, degrees=angle)
@@ -159,9 +161,9 @@ class HandlingView:
                         target = candidate
                         break
                 except ValueError: pass
-            if target is None: raise ValueError("当前位置无法小步对中双 Tag，请调整相机或夹具位置")
+            if target is None: raise ViewNotCentered("当前视角没有可达的小步对中姿态")
             await task.motion.move(target, cartesian=True)
-        raise ValueError("AprilTag 未能在有限步数内对中，已保持")
+        raise ViewNotCentered("当前视角未能对中 AprilTag")
 
     async def approach(self, target, *, required=(0, 2)):
         task, owner = self.task, self.owner

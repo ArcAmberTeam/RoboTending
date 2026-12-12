@@ -70,8 +70,8 @@ successful saves. Restarting the operator reloads records from MySQL.
 
 Successful handling localization adds `visualFix` to each contributing record
 in one transaction. It contains the measured `base_link` board transform (metres),
-Tag IDs, camera/profile, observation time, run ID, raw tilt in degrees, and whether
-a level-table refit was needed. `correctionXYMm` and `bearingCorrectionDeg` are the
+Tag IDs, camera/profile, observation time, run ID, measured dock tilt in degrees, the independent dock transform, number of
+views and spread of the predicted contact positions in millimetres. `correctionXYMm` and `bearingCorrectionDeg` are the
 displacement and bearing change from this run's search hint. The radar's existing
 `point` field now projects the visual fix whenever available, including through
 the saved reference when joint feedback is offline. A fresh manual confirmation

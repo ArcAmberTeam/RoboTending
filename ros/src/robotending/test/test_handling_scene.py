@@ -107,6 +107,21 @@ def test_cad_scene_attachment_and_complete_insertion(tmp_path):
         assert answer.fraction > .999 and answer.error_code.val == 1, ("center",answer.fraction)
         q=np.array(answer.solution.joint_trajectory.points[-1].positions)
         assert np.linalg.norm(tcp(model,q)[0][:3,3]-raised[:3,3]) < .001
+        # Plan the first two independent observation baselines from the joint
+        # feedback recorded after the station's 13.8 degree localization stop.
+        q = np.array([0.,-.257239,-.477772,-.360723,-.019528,.01086])
+        initial = tcp(model,q)[0]
+        side = model.camera(q)[1][:2,0].copy()
+        side /= np.linalg.norm(side)
+        for displacement in (.018,-.018):
+            target = initial.copy()
+            target[:2,3] += displacement * side
+            target[2,3] += .008
+            request.start_state = RobotState(is_diff=True,joint_state=state())
+            request.waypoints = [pose_message(target)]
+            answer = result(cartesian.call_async(request))
+            assert answer.fraction > .999 and answer.error_code.val == 1, ("observe", answer.fraction)
+            q = np.array(answer.solution.joint_trajectory.points[-1].positions)
         board = compose_transform((.25, 0, 0), (0, 0, math.pi / 2))
         result(executor.create_task(scene.setup(board)), 15)
         far = board.copy(); far[0, 3] = 2.

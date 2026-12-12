@@ -47,7 +47,7 @@ func TestHandlingSpeedPersistsWithoutSendingStationCommands(t *testing.T) {
 		return bridge.Reply{}, nil
 	})
 	handler := api.New(station, "secret", store)
-	for _, input := range []string{`{"action":"handling_settings_save"}`, `{"action":"handling_settings_save","speedDegS":null}`, `{"action":"handling_settings_save","speedDegS":true}`, `{"action":"handling_settings_save","speedDegS":0}`, `{"action":"handling_settings_save","speedDegS":10.1}`} {
+	for _, input := range []string{`{"action":"handling_settings_save"}`, `{"action":"handling_settings_save","speedDegS":null}`, `{"action":"handling_settings_save","speedDegS":true}`, `{"action":"handling_settings_save","speedDegS":0}`, `{"action":"handling_settings_save","speedDegS":14.1}`} {
 		if out := settingsRequest(handler, input); out.Code != http.StatusBadRequest {
 			t.Fatalf("invalid speed accepted: %s", out.Body)
 		}

@@ -5,7 +5,6 @@ late Go startup response from restarting a canceled cycle.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 import json
 import math
 import os
@@ -13,19 +12,17 @@ from pathlib import Path
 import time
 import uuid
 
-import cv2
 import numpy as np
 from rclpy.task import Future
 from std_srvs.srv import SetBool
-from robotending_core.vision.target_tag import TargetTag
-from .motion import ARM, tag_observation
-from .handling_geometry import (TAG_CAD, LIFT, RETRACT, search_from_record, downward_view, tag_mount,
-                                board_observation, grip_pose, look_pose, TabletopMismatch, tabletop_pose, tcp, inverse)
+from .handling_geometry import (TAG_CAD, LIFT, RETRACT, search_from_record, downward_view,
+                                grip_pose, look_pose, tcp, inverse)
 from .handling_motion import HandlingMotion
 from .handling_scene import HandlingScene
-from .handling_view import HandlingView, TagsMissing
+from .handling_view import HandlingView, TagsMissing, frame_view
 from .handling_settings import HandlingSettings
-from .handling_entry import Entry
+from .handling_entry import Entry, LocationChanged
+from .handling_localization import localize
 
 
 KINDS = {"pickup_test": ("fixture", "fixture"), "collect": ("fixture", "output_tray"),
@@ -229,78 +226,12 @@ class Handling:
         self.loaded = False
         return {"accepted": True}
 
-    async def observe(self, *, pair=True, tag_id=2, timeout=3, require_level=False):
-        end, samples, previous_stamp = time.monotonic()+timeout, [], None
-        last_error = ValueError("未检测到对应 AprilTag")
-        decoded = False
-        mounting = None
-        while time.monotonic() < end:
-            await self.pause(.08)
-            o, frame = self.owner, self.owner.vision.tags
-            if not o.vision.current(frame, age=.25): continue
-            stamp = o.vision.stamp(frame.header)
-            if stamp == previous_stamp: continue
-            previous_stamp = stamp
-            try:
-                if not self.view.seen((0, 2) if pair else (tag_id,)):
-                    raise TagsMissing("等待完整的 AprilTag 0/2" if pair else f"等待完整的 AprilTag {tag_id}")
-                decoded = True
-                observed_at = o.recent_stamp(frame.header.stamp)
-                history = [(t, q) for t, q in o.joint_history if time.monotonic()-.4 <= t]
-                if len(history) < 3 or np.max(np.ptp([q for _, q in history], axis=0)) > math.radians(.15):
-                    raise ValueError("等待机械臂静止")
-                at, joints = min(history, key=lambda item: abs(item[0]-observed_at))
-                if abs(at-observed_at) > .08: raise ValueError("图像与关节反馈时间不一致")
-                if pair:
-                    relative, _, turns = board_observation(frame, o.focal)
-                else:
-                    if self.tag_turns is None: raise ValueError("请先通过双 Tag 确认标记安装方向")
-                    rotation, position, _ = tag_observation(frame, TargetTag("25h9", tag_id), at, 40., o.focal)
-                    relative = np.eye(4); relative[:3, :3], relative[:3, 3] = rotation, position
-                    relative = relative@np.linalg.inv(tag_mount(tag_id, self.tag_turns[tag_id]))
-                    turns = self.tag_turns
-                camera, basis, _, _ = o.snapshot_model.camera(joints)
-                base = np.eye(4); base[:3, :3], base[:3, 3] = basis, camera
-                ids = (0, 2) if pair else (tag_id,)
-                raw = base@relative
-                board, tilt = tabletop_pose(raw, base, frame, ids, turns, o.focal, require_level=require_level)
-                if samples and (np.linalg.norm(board[:3, 3]-samples[0][:3, 3]) > .003
-                        or np.linalg.norm(cv2.Rodrigues(board[:3, :3]@samples[0][:3, :3].T)[0]) > math.radians(2)
-                        or mounting != turns):
-                    samples.clear()
-                    raise ValueError("Tag 定位尚未稳定")
-                samples.append(board)
-                mounting = turns
-                if len(samples) >= 4:
-                    self.tag_turns = turns
-                    self.observation = dict(frame="base_link", boardTransform=board.tolist(), tagIds=list(ids),
-                        measuredTiltDeg=tilt, tabletopRefit=board is not raw,
-                        observedAt=datetime.now(timezone.utc).isoformat())
-                    return board
-            except (ValueError, cv2.error) as error:
-                last_error = error
-                samples.clear()
-        failure = TabletopMismatch if isinstance(last_error, TabletopMismatch) else ValueError
-        raise failure(f"已识别 AprilTag，但定位未通过：{last_error}" if decoded else str(last_error))
-
     async def find(self, approximate, *, pair=True):
         required = (0, 2) if pair else (2,)
         async def locate_visible():
             try: await self.view.sample(required, timeout=.7)
             except TagsMissing: return None
-            await self.view.center(required)
-            self.set_stage("localizing", "验证 AprilTag 定位")
-            try:
-                return await self.observe(pair=pair)
-            except TabletopMismatch:
-                # Take one more view from above the current TCP while the jaws
-                # are clear. MoveIt checks the Cartesian retreat before motion.
-                self.set_stage("localizing", "抬高复测底座位置")
-                raised = tcp(self.owner.snapshot_model, self.motion.q())[0]
-                raised[2, 3] += .025
-                await self.motion.move(raised, cartesian=True)
-                await self.view.center(required)
-                return await self.observe(pair=pair)
+            return await localize(self, pair=pair)
         self.set_stage("aligning", "底部关节对准标点")
         q = self.motion.q()
         direction = approximate.position[:2]
@@ -376,13 +307,33 @@ class Handling:
         frame, o = self.owner.vision.tags, self.owner
         if not o.vision.current(frame, age=.25): raise ValueError("目标底座图像已过期")
         if not any(tag.id == 0 for tag in frame.detections): return
-        rotation, position, _ = tag_observation(frame, TargetTag("25h9", 0),
-            o.recent_stamp(frame.header.stamp), 40., o.focal)
-        camera, basis, _, _ = o.snapshot_model.camera(self.motion.q())
-        measured = camera+basis@position
-        expected = (board@TAG_CAD[0])[:3, 3]
-        if np.linalg.norm(measured-expected) < .06:
+        quad = frame_view(frame, (0,)).points
+        stamp = o.recent_stamp(frame.header.stamp)
+        history = [(at,q) for at,q in o.joint_history if abs(at-stamp) <= .08]
+        if not history: raise ValueError("料盘图像与关节反馈时间不一致")
+        joints = min(history, key=lambda item:abs(item[0]-stamp))[1]
+        camera, basis, _, _ = o.snapshot_model.camera(joints)
+        ray = basis @ np.r_[(quad.mean(axis=0)-[320.,240.])/o.focal, 1.]
+        ray /= np.linalg.norm(ray)
+        expected = (board@TAG_CAD[0])[:3, 3] - camera
+        if expected @ ray > 0 and np.linalg.norm(np.cross(expected,ray)) < .06:
             raise ValueError("目标底座已有 Tag 0 夹具，不能覆盖放置")
+
+    async def save_fixes(self, records, fixes, hints):
+        self.set_stage("saving_location", "保存视觉标定位置")
+        for key, fix in fixes.items():
+            fix.update(camera=self.camera[0], resolution=self.camera[2], runId=self.run_id)
+            measured = np.array(fix["boardTransform"])[:2, 3]
+            prior = hints[key][:2]
+            fix["correctionXYMm"] = ((measured - prior) * 1000).tolist()
+            cross = prior[0]*measured[1] - prior[1]*measured[0]
+            fix["bearingCorrectionDeg"] = math.degrees(math.atan2(cross, prior @ measured))
+        try:
+            await self.compute(self.owner.locations.store.save_visual_fixes, records, fixes)
+        except Exception as error:
+            raise ValueError(f"视觉定位写回 MySQL 失败：{error}") from error
+        for key, fix in fixes.items():
+            records[key] = {**records[key], "visualFix": fix}
 
     async def run(self):
         try:
@@ -397,8 +348,6 @@ class Handling:
             if any(records[key].get("source") != "manual-search" and records[key].get("camera") != self.camera[0]
                     for key in {source_key, destination_key}):
                 raise ValueError("标定所用相机与当前相机不同")
-            if source_key != destination_key and np.linalg.norm(source.position[:2]-destination.position[:2]) < .14:
-                raise ValueError("源与目标底座重叠，请重新标定料盘")
             deadline = time.monotonic()+25
             while not (self.motion.ready() and self.scene.ready()):
                 if time.monotonic() >= deadline: raise ValueError("MoveIt 或夹爪动作服务未就绪")
@@ -423,29 +372,33 @@ class Handling:
                 fixes[source_key] = self.observation
             if source_key != destination_key and np.linalg.norm(source[:3, 3]-destination[:3, 3]) < .14:
                 raise ValueError("识别到的源与目标底座重叠，请重新标定料盘")
-            self.set_stage("saving_location", "保存视觉标定位置")
-            for key, fix in fixes.items():
-                fix.update(camera=self.camera[0], resolution=self.camera[2], runId=self.run_id)
-                measured = np.array(fix["boardTransform"])[:2, 3]
-                prior = hints[key][:2]
-                fix["correctionXYMm"] = ((measured - prior) * 1000).tolist()
-                cross = prior[0]*measured[1] - prior[1]*measured[0]
-                fix["bearingCorrectionDeg"] = math.degrees(math.atan2(cross, prior @ measured))
-            try:
-                await self.compute(self.owner.locations.store.save_visual_fixes, records, fixes)
-            except Exception as error:
-                raise ValueError(f"视觉定位写回 MySQL 失败：{error}") from error
-            await self.scene.setup(source, destination=destination if source_key != destination_key else None)
-            if source_key == destination_key: destination = source.copy()
+            await self.save_fixes(records, fixes, hints)
+            remote_dock = destination if source_key != destination_key else None
+            await self.scene.setup(source, destination=remote_dock, dock=np.array(self.observation["dockTransform"]))
             self.set_stage("opening", "完全张开夹爪")
             await self.motion.grip(.057)
-            await self.view.center((0,))
-            aligned = await self.observe(pair=False, tag_id=0, require_level=fixes[source_key]["tabletopRefit"])
-            delta = aligned[:3, 3]-source[:3, 3]
-            turn = np.linalg.norm(cv2.Rodrigues(aligned[:3, :3]@source[:3, :3].T)[0])
-            if np.linalg.norm(delta) > .006 or turn > math.radians(3):
-                raise ValueError("Tag 0 对准结果与双码位置不一致，已保持")
-            source = await Entry(self, source).run()
+            recovery_started = None
+            while True:
+                try:
+                    source = await Entry(self, source).run()
+                    break
+                except LocationChanged:
+                    # The previous trajectory has returned/canceled. Only start
+                    # a new observation motion with the fingers clear of the pockets.
+                    actual = tcp(self.owner.snapshot_model, self.motion.q())[0]
+                    tool = source[:3, :3].T @ (actual[:3, 3] - source[:3, 3])
+                    if tool[2] < .105 and max(abs(tool[0]), abs(tool[1])) < .085:
+                        raise ValueError("夹指已进入夹具接触区域且目标发生变化，已保持")
+                    if recovery_started is None:
+                        recovery_started = time.monotonic()
+                    elif time.monotonic()-recovery_started > 180:
+                        raise ValueError("持续复测期间夹具未静止，已保持")
+                    source = await localize(self)
+                    source_reference.confirm(source)
+                    if remote_dock is not None and np.linalg.norm(source[:3,3]-remote_dock[:3,3]) < .14:
+                        raise ValueError("源与目标底座重叠")
+                    await self.save_fixes(records, {source_key:self.observation}, hints)
+                    await self.scene.setup(source, destination=remote_dock, dock=np.array(self.observation["dockTransform"]))
             if source_key == destination_key: destination = source.copy()
             self.set_stage("gripping", "夹紧夹具")
             await self.scene.contacts(True)

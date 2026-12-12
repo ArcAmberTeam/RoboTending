@@ -39,6 +39,7 @@ class Rig:
         self.stale = False
         self.board = np.eye(4)
         self.board[0,3] = .3
+        self.observation = {"dockTransform": self.board.tolist()}
         self.snapshot_model = NS(offset=np.array([-.0443,-.006,.044]),
             basis=np.array([[0,0,1],[-1,0,0],[0,-1,0]]),camera=self.camera)
         self.pose = look_pose(self.board,self.snapshot_model,elevation=.12,distance=.10)
@@ -97,7 +98,7 @@ def test_entry_allows_predicted_tag_loss_but_finishes_at_measured_slots():
     assert np.linalg.norm(front[:3,3]-above[:3,3]) == pytest.approx(.04)
 
 
-@pytest.mark.parametrize("event,message",[("missing","AprilTag"),("moved","偏差"),
+@pytest.mark.parametrize("event,message",[("missing","AprilTag"),("moved","偏移"),
     ("stale","反馈中断"),("short","尚未到达"),("closed","完全张开")])
 def test_missing_or_invalid_feedback_never_counts_as_grasp_arrival(event,message):
     rig = Rig(event)
@@ -125,5 +126,10 @@ def test_actual_camera_pitch_is_removed_from_table_tilt():
         frame.header.stamp.nanosec += 1
         owner.joint_history = [(time.monotonic()-age,q.copy()) for age in (.2,.1,0)]
     task.pause = pause
-    observed = asyncio.run(task.observe())
-    np.testing.assert_allclose(observed,board,atol=1e-6)
+    from robotending.operator.handling_localization import capture
+    from robotending.operator.handling_geometry import TAG_CORNERS
+    sight = asyncio.run(capture(task, (0,2)))
+    np.testing.assert_allclose(sight.origin, camera)
+    mount = board @ TAG_CAD[0]
+    directions = TAG_CORNERS @ mount[:3,:3].T + mount[:3,3] - camera
+    np.testing.assert_allclose(sight.rays[:4], directions/np.linalg.norm(directions, axis=1)[:,None], atol=1e-6)
